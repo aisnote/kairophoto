@@ -70,4 +70,14 @@ build/kp_tests.exe --clip <models> # C++ 的分词和编码器对照 Python 的�
 
 第三方：cpp-httplib（MIT）、TinyEXIF（BSD-2）在 `third_party/`；SQLite、libjpeg-turbo、libpng、libwebp、libheif + libde265；
 OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、face-detection-retail-0004（Apache 2.0）。
-发布前要自己编一个只带 libde265 解码的 libheif（MSYS2 的 libheif 链接了 GPL 的 x265）。
+## 发布
+
+```
+bash tools/build_libheif.sh <work> <prefix>       # 只带解码器的 libheif.dll（libde265 + dav1d，LGPL；MSYS2 的 libheif 链接了 GPL 的 x265）
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DKAIROPHOTO_STATIC=ON       -DKAIROPHOTO_HEIF_DIR=<prefix> -DKAIROPHOTO_OPENVINO_DIR=<openvino_toolkit_windows_vc_mt_2026.4.1>/runtime
+cmake --build build-release
+OPENVINO=... MODELS=... HEIF=<prefix> bash tools/package.sh v0.1.0   # dist/kairophoto-win64-v0.1.0.zip
+```
+
+包里：kairophoto.exe（SQLite、libjpeg-turbo、libpng、libwebp、zlib、C++ 运行库都静态链接）、libheif.dll、OpenVINO 的
+DLL（vc_mt 版：不需要 Visual C++ 运行库）、models\、许可证、get-ffmpeg.ps1（下载 LGPL 版 ffmpeg）。
