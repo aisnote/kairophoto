@@ -85,7 +85,7 @@ bool make_dirs(const std::string& path) {
 }
 
 void walk(const std::string& root, const std::vector<std::string>& skip, const std::function<void(const DirEntry&)>& on_file,
-          const std::function<void(const std::string&, const std::string&)>& on_error) {
+          const std::function<void(const std::string&, const std::string&)>& on_error, const std::function<bool(const std::string&)>& skip_dir) {
     std::vector<std::string> skip_keys;
     for (auto& s : skip) skip_keys.push_back(key_of(absolute(s)));
     std::vector<std::string> stack{absolute(root)};
@@ -106,6 +106,7 @@ void walk(const std::string& root, const std::vector<std::string>& skip, const s
                 if (n[0] == L'.' || !_wcsicmp(n, L"$RECYCLE.BIN") || !_wcsicmp(n, L"System Volume Information")) continue;
                 const std::string k = key_of(full);
                 if (std::find(skip_keys.begin(), skip_keys.end(), k) != skip_keys.end()) continue;
+                if (skip_dir && skip_dir(full)) continue;
                 subdirs.push_back(full);
                 continue;
             }
@@ -121,6 +122,8 @@ void walk(const std::string& root, const std::vector<std::string>& skip, const s
         for (auto& s : subdirs) stack.push_back(s);
     }
 }
+
+bool remove_file(const std::string& path) { return DeleteFileW(longw(path).c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; }
 
 bool read_file(const std::string& path, std::string& out, std::string& error) {
     HANDLE h = CreateFileW(longw(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,

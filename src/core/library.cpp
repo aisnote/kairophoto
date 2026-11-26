@@ -262,6 +262,33 @@ int Library::mark_missing(int64_t root_id, int64_t scan_ms) {
     return db_->changes();
 }
 
+int64_t Library::forget_under(const std::string& dir) {
+    const std::string prefix = platform::key_of(platform::absolute(dir)) + "\\";
+    std::vector<std::pair<int64_t, std::string>> gone;
+    std::lock_guard<std::mutex> l(mu_);
+    {
+        auto s = db_->prepare("SELECT id, thumb FROM files WHERE substr(pkey, 1, ?)=?");
+        s.bind(1, int64_t(prefix.size())).bind(2, prefix);
+        while (s.step()) gone.push_back({s.i64(0), s.text(1)});
+    }
+    if (gone.empty()) return 0;
+    Transaction t(*db_);
+    auto f = db_->prepare("DELETE FROM faces WHERE file_id=?");
+    auto d = db_->prepare("DELETE FROM files WHERE id=?");
+    for (auto& g : gone) { f.bind(1, g.first); f.run(); d.bind(1, g.first); d.run(); }
+    t.commit();
+    auto used = db_->prepare("SELECT 1 FROM files WHERE thumb=? LIMIT 1");
+    for (auto& g : gone) {
+        if (g.second.empty()) continue;
+        used.bind(1, g.second);
+        const bool still = used.step();
+        used.reset();
+        if (!still) { platform::remove_file(thumb_path(g.second)); platform::remove_file(preview_path(g.second)); }
+    }
+    emb_gen_++;
+    return int64_t(gone.size());
+}
+
 json::Value flags_json(uint32_t flags) {
     Value a = Value::array();
     for (auto& f : kFlagNames) if (flags & f.bit) a.push(f.name);

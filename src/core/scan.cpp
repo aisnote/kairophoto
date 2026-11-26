@@ -1,6 +1,7 @@
 // scan.cpp — the scan: walk, compare with the catalogue, analyse in a pool of threads, save in batches.
 #include "core/scan.hpp"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -21,6 +22,18 @@ static std::string ext_of(const std::string& path) {
     std::string e = path.substr(dot + 1);
     for (auto& c : e) c = char(std::tolower((unsigned char)c));
     return e;
+}
+
+// A Lomorage library (<user>\Photos\master: the photos, preview: the thumbnails it makes of each, 75 to 640 pixels, jpg
+// and webp): the thumbnails are not photos of their own, and would all be near duplicates of their photo.
+static bool thumbnails_of_another_program(const std::string& dir) {
+    const size_t cut = dir.find_last_of('\\');
+    if (cut == std::string::npos) return false;
+    std::string name = dir.substr(cut + 1);
+    for (auto& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (name != "preview") return false;
+    const std::string parent = dir.substr(0, cut);
+    return platform::is_dir(parent + "\\master") && (platform::is_dir(parent + "\\lomodTrash") || platform::exists(parent.substr(0, parent.find_last_of('\\')) + "\\assets.db"));
 }
 
 ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress) {
@@ -62,8 +75,15 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
                 todo.push_back(std::move(f));
             }
             if (progress && since(last) > 0.5) { last = Clock::now(); pr.seconds = since(t0); progress(pr); }
-        }, [&](const std::string& p, const std::string& e) { if (rep.error_samples.size() < 20) rep.error_samples.push_back({p, "cannot read the folder: " + e}); });
+        }, [&](const std::string& p, const std::string& e) { if (rep.error_samples.size() < 20) rep.error_samples.push_back({p, "cannot read the folder: " + e}); },
+        [&](const std::string& dir) {
+            if (!thumbnails_of_another_program(dir)) return false;
+            rep.skipped_dirs.push_back(dir);
+            return true;
+        });
     }
+    // what an earlier scan took from those folders goes
+    for (auto& d : rep.skipped_dirs) rep.forgotten += lib.forget_under(d);
     lib.touch_seen(seen, scan_ms);
     rep.walk_seconds = since(t0);
     pr.walking = false;

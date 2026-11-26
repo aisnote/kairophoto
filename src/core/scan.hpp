@@ -28,6 +28,8 @@ struct ScanReport {
     double seconds = 0, walk_seconds = 0;
     bool stopped = false;
     std::vector<std::pair<std::string, std::string>> error_samples;   // path, reason (first ones)
+    std::vector<std::string> skipped_dirs;   // folders of another program's thumbnails (Lomorage's preview), not catalogued
+    int64_t forgotten = 0;                   // files of those folders taken out of the catalogue
 };
 
 ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress);

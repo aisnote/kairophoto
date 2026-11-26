@@ -122,11 +122,17 @@ int cmd_scan(int argc, char** argv) {
     Value errs = Value::array();
     for (auto& e : r.error_samples) errs.push(Value::object({{"path", e.first}, {"error", e.second}}));
     v.set("error_samples", errs);
+    Value sk = Value::array();
+    for (auto& d : r.skipped_dirs) sk.push(d);
+    v.set("skipped_thumbnail_folders", sk);
+    v.set("forgotten", r.forgotten);
     char t[512];
     snprintf(t, sizeof t, "%s %lld files in %.1f s: %lld analysed (%lld photos, %lld videos), %lld unchanged, %lld errors, %lld gone; %d duplicate groups\n",
              r.stopped ? "stopped after" : "scanned", (long long)r.listed, r.seconds, (long long)r.analysed, (long long)r.photos, (long long)r.videos,
              (long long)r.unchanged, (long long)r.errors, (long long)r.missing, r.groups);
     std::string text = t;
+    for (auto& d : r.skipped_dirs) text += "  skipped (Lomorage's thumbnails, not photos): " + d + "\n";
+    if (r.forgotten) text += "  " + std::to_string(r.forgotten) + " files of those folders taken out of the catalogue\n";
     for (size_t i = 0; i < r.error_samples.size() && i < 5; i++) text += "  error: " + r.error_samples[i].first + ": " + r.error_samples[i].second + "\n";
     if (!find_tools().ffmpeg.size()) text += "  note: ffmpeg not found (next to kairophoto, in its ffmpeg folder or on PATH): videos are listed without details\n";
     // the second look (faces, what the pictures show, search): from the thumbnails, resumable

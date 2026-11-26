@@ -16,15 +16,18 @@ struct DirEntry {
 
 // Every file under `root`, depth first, with its size and time from the directory listing itself (no extra call per file).
 // Folders whose full path is in `skip` (compared without case on Windows), hidden and system folders and those starting
-// with '.' are not entered. `on_error` hears of folders that cannot be read; the walk goes on.
+// with '.' are not entered, nor those for which `skip_dir` (when given) says true. `on_error` hears of folders that
+// cannot be read; the walk goes on.
 void walk(const std::string& root, const std::vector<std::string>& skip, const std::function<void(const DirEntry&)>& on_file,
-          const std::function<void(const std::string& path, const std::string& error)>& on_error);
+          const std::function<void(const std::string& path, const std::string& error)>& on_error,
+          const std::function<bool(const std::string& dir)>& skip_dir = nullptr);
 
 std::string absolute(const std::string& path);                  // full, normalized, the system's separators
 std::string key_of(const std::string& path);                   // what two spellings of one path share (lower case on Windows)
 char separator();
 bool is_dir(const std::string& path);
 bool exists(const std::string& path);
+bool remove_file(const std::string& path);                       // true when it is gone
 bool stat_file(const std::string& path, uint64_t& size, int64_t& mtime);
 bool make_dirs(const std::string& path);
 
