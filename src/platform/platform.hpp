@@ -1,0 +1,55 @@
+// platform.hpp — what kairophoto needs from the operating system. Strings are UTF-8 everywhere; each system implements this
+// in its own folder (src/platform/win for now).
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace kp::platform {
+
+struct DirEntry {
+    std::string path;          // full path, UTF-8, the system's separators
+    uint64_t size = 0;
+    int64_t mtime = 0;         // last write time, milliseconds since 1970 (UTC)
+};
+
+// Every file under `root`, depth first, with its size and time from the directory listing itself (no extra call per file).
+// Folders whose full path is in `skip` (compared without case on Windows), hidden and system folders and those starting
+// with '.' are not entered. `on_error` hears of folders that cannot be read; the walk goes on.
+void walk(const std::string& root, const std::vector<std::string>& skip, const std::function<void(const DirEntry&)>& on_file,
+          const std::function<void(const std::string& path, const std::string& error)>& on_error);
+
+std::string absolute(const std::string& path);                  // full, normalized, the system's separators
+std::string key_of(const std::string& path);                   // what two spellings of one path share (lower case on Windows)
+char separator();
+bool is_dir(const std::string& path);
+bool exists(const std::string& path);
+bool stat_file(const std::string& path, uint64_t& size, int64_t& mtime);
+bool make_dirs(const std::string& path);
+
+// The whole file; false with `error` set when it cannot be read.
+bool read_file(const std::string& path, std::string& out, std::string& error);
+// `len` bytes from `offset` (fewer at the end of the file)
+bool read_part(const std::string& path, uint64_t offset, size_t len, std::string& out, std::string& error);
+// Ctrl+C / closing the console: `f` is called (once) instead of the process ending at once
+void on_interrupt(void (*f)());
+bool write_file_atomic(const std::string& path, const void* data, size_t size, std::string& error);   // a temporary, then renamed
+
+// Moves a file, making the folders it goes into. Across drives it is copied, the copy checked (size) and only then is the
+// original removed. Never overwrites: false when `to` exists.
+bool move_file(const std::string& from, const std::string& to, std::string& error);
+
+std::string data_dir();                                         // %LOCALAPPDATA%\KairoPhoto
+std::string exe_dir();
+std::string find_program(const std::string& name);              // next to this program, in its ffmpeg folder, then PATH; "" if none
+
+// Runs a program (no shell), with its standard output collected; false when it cannot start, fails or outlasts timeout_ms
+// (then it is killed). Standard error is discarded.
+bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error);
+
+std::vector<std::string> lan_addresses();                        // this machine's IPv4 addresses, loopback left out
+std::string random_token(int bytes);                             // hex, from the system's random source
+int64_t now_ms();
+
+}  // namespace kp::platform

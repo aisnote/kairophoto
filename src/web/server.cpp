@@ -1,0 +1,176 @@
+// server.cpp — HTTP on the local network (cpp-httplib): the page, a JSON API over the catalogue, thumbnails, previews made
+// on demand, originals (with byte ranges, so videos can be seeked), and moving to the trash and back.
+#define CPPHTTPLIB_THREAD_POOL_COUNT 16
+#include "httplib.h"
+#include "web/server.hpp"
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <mutex>
+#include "core/analyze.hpp"
+#include "platform/platform.hpp"
+
+namespace kp {
+using json::Value;
+
+static bool same_secret(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char d = 0;
+    for (size_t i = 0; i < a.size(); i++) d |= (unsigned char)(a[i] ^ b[i]);
+    return d == 0;
+}
+static std::string cookie_value(const httplib::Request& req, const std::string& name) {
+    const std::string c = req.get_header_value("Cookie");
+    size_t p = 0;
+    while (p < c.size()) {
+        while (p < c.size() && (c[p] == ' ' || c[p] == ';')) p++;
+        const size_t eq = c.find('=', p), end = c.find(';', p);
+        if (eq == std::string::npos) break;
+        if (c.compare(p, eq - p, name) == 0) return c.substr(eq + 1, (end == std::string::npos ? c.size() : end) - eq - 1);
+        p = end == std::string::npos ? c.size() : end + 1;
+    }
+    return "";
+}
+static void send_json(httplib::Response& res, const Value& v, int status = 200) {
+    res.status = status;
+    res.set_header("Cache-Control", "no-store");
+    res.set_content(v.dump(), "application/json; charset=utf-8");
+}
+static std::string mime_of(const std::string& ext) {
+    static const std::map<std::string, std::string> m = {{"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"}, {"png", "image/png"}, {"webp", "image/webp"},
+                                                         {"gif", "image/gif"}, {"heic", "image/heic"}, {"heif", "image/heif"}, {"avif", "image/avif"},
+                                                         {"mp4", "video/mp4"}, {"m4v", "video/mp4"}, {"mov", "video/mp4"}, {"webm", "video/webm"},
+                                                         {"mkv", "video/x-matroska"}, {"avi", "video/x-msvideo"}};
+    auto i = m.find(ext);
+    return i == m.end() ? "application/octet-stream" : i->second;
+}
+static void serve_file(httplib::Response& res, const std::string& path, const std::string& mime, bool immutable) {
+    uint64_t size = 0;
+    int64_t mt = 0;
+    if (!platform::stat_file(path, size, mt)) { res.status = 404; return; }
+    if (immutable) res.set_header("Cache-Control", "private, max-age=31536000, immutable");
+    res.set_content_provider(size_t(size), mime, [path](size_t offset, size_t length, httplib::DataSink& sink) {
+        std::string buf, err;
+        const size_t chunk = std::min<size_t>(length, size_t(1) << 20);
+        if (!platform::read_part(path, offset, chunk, buf, err) || buf.empty()) return false;
+        return sink.write(buf.data(), buf.size());
+    });
+}
+static std::vector<int64_t> ids_of(const Value& body) {
+    std::vector<int64_t> ids;
+    for (auto& v : body["ids"].items()) ids.push_back(v.integer());
+    return ids;
+}
+
+int serve(Library& lib, const ServeOptions& opt) {
+    std::string token = lib.setting("web_token");
+    if (token.empty()) { token = platform::random_token(16); lib.set_setting("web_token", token); }
+    const Tools tools = find_tools();
+    httplib::Server svr;
+    std::mutex preview_mu;
+    std::map<std::string, std::shared_ptr<std::mutex>> preview_locks;
+
+    auto authed = [&](const httplib::Request& req) { return same_secret(cookie_value(req, "kp"), token) || same_secret(req.get_param_value("t"), token); };
+    svr.set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
+        if (req.path == "/" && same_secret(req.get_param_value("t"), token)) {     // the address printed at start: remember it, then a clean URL
+            res.set_header("Set-Cookie", "kp=" + token + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict");
+            res.set_redirect("/");
+            return httplib::Server::HandlerResponse::Handled;
+        }
+        if (!authed(req)) {
+            res.status = 401;
+            res.set_content("<!doctype html><meta charset=utf-8><title>KairoPhoto</title><p style='font:16px sans-serif;margin:40px'>需要访问令牌：请用 "
+                            "<code>kairophoto serve</code> 启动时打印的链接打开（带 <code>?t=</code>）。",
+                            "text/html; charset=utf-8");
+            return httplib::Server::HandlerResponse::Handled;
+        }
+        // changes only from the page itself: a header other sites cannot send without asking
+        if (req.method == "POST" && req.get_header_value("X-KairoPhoto") != "1") { res.status = 403; return httplib::Server::HandlerResponse::Handled; }
+        return httplib::Server::HandlerResponse::Unhandled;
+    });
+
+    svr.Get("/", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(kIndexHtml, "text/html; charset=utf-8");
+    });
+    svr.Get("/api/stats", [&](const httplib::Request&, httplib::Response& res) { send_json(res, lib.stats()); });
+    svr.Get("/api/files", [&](const httplib::Request& req, httplib::Response& res) {
+        Value f = Value::object();
+        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status"}) if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
+        for (const char* k : {"limit", "offset", "group"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
+        for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
+        send_json(res, lib.query(f));
+    });
+    svr.Get(R"(/api/file/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
+        Value v = lib.file(std::atoll(req.matches[1].str().c_str()));
+        if (v.is_null()) send_json(res, Value::object({{"error", "no such file"}}), 404); else send_json(res, v);
+    });
+    svr.Get("/api/groups", [&](const httplib::Request& req, httplib::Response& res) {
+        const int limit = req.has_param("limit") ? std::atoi(req.get_param_value("limit").c_str()) : 50;
+        const int offset = req.has_param("offset") ? std::atoi(req.get_param_value("offset").c_str()) : 0;
+        Value g = lib.groups(req.get_param_value("kind"), std::clamp(limit, 1, 500), std::max(0, offset));
+        // the members' details, so that the page needs one request per page of groups
+        Value ids = Value::array();
+        for (auto& x : g["list"].items()) for (auto& id : x["files"].items()) ids.push(id);
+        if (ids.size()) g.set("files", lib.query(Value::object({{"ids", ids}, {"limit", int64_t(5000)}, {"sort", "group"}}))["files"]);
+        send_json(res, g);
+    });
+    auto row_of = [&](const httplib::Request& req, Value& v) {
+        v = lib.file(std::atoll(req.matches[1].str().c_str()));
+        return !v.is_null();
+    };
+    svr.Get(R"(/thumb/(\d+)\.webp)", [&](const httplib::Request& req, httplib::Response& res) {
+        Value v;
+        if (!row_of(req, v) || v["thumb"].str().empty()) { res.status = 404; return; }
+        serve_file(res, lib.thumb_path(v["thumb"].str()), "image/webp", true);
+    });
+    svr.Get(R"(/preview/(\d+)\.webp)", [&](const httplib::Request& req, httplib::Response& res) {
+        Value v;
+        if (!row_of(req, v) || v["thumb"].str().empty()) { res.status = 404; return; }
+        const std::string key = v["thumb"].str(), out = lib.preview_path(key);
+        std::shared_ptr<std::mutex> one;
+        { std::lock_guard<std::mutex> l(preview_mu); auto& p = preview_locks[key]; if (!p) p = std::make_shared<std::mutex>(); one = p; }
+        {
+            std::lock_guard<std::mutex> l(*one);                          // the same preview is made once
+            const std::string src = v["status"].str() == "trashed" ? v["trash_path"].str() : v["path"].str();
+            std::string err;
+            if (!platform::exists(out) && !make_preview(src, v["ext"].str(), v["kind"].str(), out, tools, err)) {
+                serve_file(res, lib.thumb_path(key), "image/webp", false);  // the thumbnail rather than nothing
+                return;
+            }
+        }
+        serve_file(res, out, "image/webp", true);
+    });
+    svr.Get(R"(/original/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
+        Value v;
+        if (!row_of(req, v)) { res.status = 404; return; }
+        const std::string src = v["status"].str() == "trashed" ? v["trash_path"].str() : v["path"].str();
+        if (req.get_param_value("download") == "1") {
+            const std::string name = src.substr(src.find_last_of("\\/") + 1);
+            res.set_header("Content-Disposition", "attachment; filename*=UTF-8''" + httplib::detail::encode_url(name));
+        }
+        serve_file(res, src, mime_of(v["ext"].str()), false);
+    });
+    auto change = [&](bool to_trash) {
+        return [&, to_trash](const httplib::Request& req, httplib::Response& res) {
+            try {
+                const Value body = Value::parse(req.body);
+                const auto ids = ids_of(body);
+                const bool dry = body["dry_run"].boolean();
+                send_json(res, Value::object({{"results", to_trash ? lib.trash(ids, dry) : lib.restore(ids, dry)}}));
+            } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+        };
+    };
+    svr.Post("/api/trash", change(true));
+    svr.Post("/api/restore", change(false));
+
+    std::printf("KairoPhoto: the catalogue at %s\nopen one of these in a browser on this network (the link carries the access token):\n", lib.data().c_str());
+    std::printf("  http://127.0.0.1:%d/?t=%s\n", opt.port, token.c_str());
+    if (opt.host == "0.0.0.0") for (auto& a : platform::lan_addresses()) std::printf("  http://%s:%d/?t=%s\n", a.c_str(), opt.port, token.c_str());
+    std::printf("Ctrl+C stops it.\n");
+    std::fflush(stdout);
+    if (!svr.listen(opt.host, opt.port)) { std::fprintf(stderr, "kairophoto: cannot listen on %s:%d (in use?)\n", opt.host.c_str(), opt.port); return 1; }
+    return 0;
+}
+
+}  // namespace kp

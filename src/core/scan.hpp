@@ -1,0 +1,35 @@
+// scan.hpp — walking folders and analysing what is new or changed, in parallel; resumable (stop it any time).
+#pragma once
+#include <atomic>
+#include <functional>
+#include <string>
+#include <vector>
+#include "core/library.hpp"
+
+namespace kp {
+
+struct ScanOptions {
+    std::vector<std::string> roots;
+    int threads = 0;                     // 0: one per hardware thread
+    int video_threads = 2;               // ffmpeg runs at once at most this many times
+    bool force = false;                  // analyse every file again
+    std::atomic<bool>* stop = nullptr;   // set to stop early: what is done is kept
+};
+
+struct ScanProgress {
+    int64_t listed = 0, unchanged = 0, todo = 0, done = 0, errors = 0;
+    double seconds = 0;
+    bool walking = true;
+};
+
+struct ScanReport {
+    int64_t listed = 0, unchanged = 0, analysed = 0, photos = 0, videos = 0, errors = 0, missing = 0, skipped_other = 0;
+    int groups = 0;
+    double seconds = 0, walk_seconds = 0;
+    bool stopped = false;
+    std::vector<std::pair<std::string, std::string>> error_samples;   // path, reason (first ones)
+};
+
+ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress);
+
+}  // namespace kp

@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KairoPhoto</title>
+<style>
+:root { --bg:#111317; --panel:#1a1d23; --line:#2a2f38; --text:#e6e8eb; --dim:#9aa3ad; --acc:#4c8dff; --warn:#ff6b5b; --ok:#3ecf8e; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+header { position:sticky; top:0; z-index:5; background:rgba(17,19,23,.96); border-bottom:1px solid var(--line); padding:10px 16px; }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+h1 { font-size:17px; margin:0 12px 0 0; }
+#summary { color:var(--dim); font-size:13px; }
+.chips { margin-top:8px; }
+.chip { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:14px; padding:3px 11px; cursor:pointer; font-size:13px; }
+.chip b { color:var(--dim); font-weight:normal; margin-left:4px; }
+.chip.on { background:var(--acc); border-color:var(--acc); }
+.chip.on b { color:#dfe9ff; }
+select, input[type=search] { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font:inherit; }
+input[type=search] { width:220px; }
+#bar { display:none; margin-top:8px; padding:6px 10px; background:#22324f; border-radius:8px; }
+#bar.show { display:flex; }
+button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 12px; cursor:pointer; font:inherit; }
+button.danger { background:var(--warn); border-color:var(--warn); color:#fff; }
+button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+button:disabled { opacity:.5; cursor:default; }
+main { padding:12px 16px 60px; }
+#notice { color:var(--dim); margin:8px 0; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:6px; }
+.tile { position:relative; aspect-ratio:1; background:#20242b; border-radius:6px; overflow:hidden; cursor:pointer; border:2px solid transparent; }
+.tile img { width:100%; height:100%; object-fit:cover; display:block; }
+.tile.sel { border-color:var(--acc); }
+.tile.suggest { border-color:rgba(255,107,91,.7); }
+.tile.sel.suggest { border-color:var(--acc); }
+.tile .check { position:absolute; top:6px; left:6px; width:22px; height:22px; border-radius:50%; border:2px solid #fff; background:rgba(0,0,0,.35); opacity:0; }
+.tile:hover .check, .tile.sel .check, body.selecting .tile .check { opacity:1; }
+.tile.sel .check { background:var(--acc); border-color:var(--acc); }
+.tile.sel .check::after { content:"✓"; color:#fff; font-size:13px; position:absolute; left:4px; top:0; }
+.badges { position:absolute; bottom:5px; left:5px; right:5px; display:flex; gap:4px; flex-wrap:wrap; }
+.badge { background:rgba(0,0,0,.62); color:#fff; font-size:11px; padding:1px 6px; border-radius:8px; }
+.badge.keep { background:var(--ok); }
+.badge.del { background:var(--warn); }
+.group { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:12px; }
+.group .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; color:var(--dim); }
+.group .grid { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); }
+#more { text-align:center; color:var(--dim); padding:20px; }
+#view { position:fixed; inset:0; background:rgba(0,0,0,.92); display:none; z-index:10; }
+#view.show { display:flex; }
+#stage { flex:1; display:flex; align-items:center; justify-content:center; min-width:0; }
+#stage img, #stage video { max-width:100%; max-height:100vh; object-fit:contain; }
+#side { width:340px; background:var(--panel); padding:16px; overflow:auto; border-left:1px solid var(--line); }
+#side table { width:100%; border-collapse:collapse; font-size:13px; }
+#side td { padding:3px 0; vertical-align:top; }
+#side td:first-child { color:var(--dim); width:70px; }
+#side .path { word-break:break-all; }
+.nav { position:absolute; top:50%; transform:translateY(-50%); font-size:28px; background:rgba(255,255,255,.08); border:0; width:44px; height:64px; }
+#prev { left:8px; } #next { right:356px; }
+#close { position:absolute; top:10px; right:356px; font-size:18px; }
+.reason { color:var(--warn); margin:8px 0; }
+#toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
+@media (max-width: 760px) { #side { display:none; } #next, #close { right:8px; } input[type=search] { width:140px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>KairoPhoto</h1><span id="summary"></span>
+    <span style="flex:1"></span>
+    <select id="month"><option value="">全部时间</option></select>
+    <input id="q" type="search" placeholder="路径、相机、镜头…">
+    <select id="sort"><option value="taken">按时间</option><option value="size">按大小</option><option value="path">按路径</option></select>
+  </div>
+  <div class="row chips" id="chips"></div>
+  <div class="row" id="bar">
+    <span id="selinfo"></span>
+    <button id="selall">全选已加载</button>
+    <button id="selnone">取消选择</button>
+    <span style="flex:1"></span>
+    <button id="restore" class="primary" style="display:none">恢复</button>
+    <button id="trash" class="danger">移到回收站</button>
+  </div>
+</header>
+<main>
+  <div id="notice"></div>
+  <div id="content"></div>
+  <div id="more"></div>
+</main>
+<div id="view">
+  <div id="stage"></div>
+  <button class="nav" id="prev">‹</button><button class="nav" id="next">›</button><button id="close">✕</button>
+  <div id="side"></div>
+</div>
+<div id="toast"></div>
+<script>
+"use strict";
+const VIEWS = [
+  { key:"all", label:"全部", f:{} },
+  { key:"photo", label:"照片", f:{kind:"photo"} },
+  { key:"video", label:"视频", f:{kind:"video"} },
+  { key:"screenshot", label:"截图", f:{category:"screenshot"}, stat:s=>s.categories.screenshot },
+  { key:"selfie", label:"自拍", f:{category:"selfie"}, stat:s=>s.categories.selfie },
+  { key:"saved", label:"非相机图片", f:{category:"saved"}, stat:s=>s.categories.saved },
+  { key:"exact", label:"完全重复", groups:"exact", stat:s=>s.groups.exact, unit:"组" },
+  { key:"similar", label:"相似", groups:"similar", stat:s=>s.groups.similar, unit:"组" },
+  { key:"suggest", label:"建议删除", f:{suggest:"1"}, stat:s=>s.suggest_delete.count },
+  { key:"blurry", label:"模糊", f:{flag:"blurry"}, stat:s=>s.flags.blurry },
+  { key:"dark", label:"过暗", f:{flag:"dark"}, stat:s=>s.flags.dark },
+  { key:"over", label:"过曝", f:{flag:"overexposed"}, stat:s=>s.flags.overexposed },
+  { key:"tiny", label:"小图", f:{flag:"tiny"}, stat:s=>s.flags.tiny },
+  { key:"short", label:"短视频", f:{flag:"short_video"}, stat:s=>s.flags.short_video },
+  { key:"nodate", label:"无拍摄时间", f:{flag:"no_date"}, stat:s=>s.flags.no_date },
+  { key:"trashed", label:"回收站", f:{status:"trashed"}, stat:s=>s.trashed.count },
+  { key:"errors", label:"读取出错", f:{status:"error"}, stat:s=>s.errors.count },
+];
+const FLAG_CN = { screenshot:"截图", selfie:"自拍", blurry:"模糊", dark:"过暗", overexposed:"过曝", tiny:"小图", short_video:"短视频", no_date:"无拍摄时间", no_camera:"非相机图片", people:"人物", landscape:"风景", document:"文档" };
+const PAGE = 300;
+let stats = null, view = VIEWS[0], items = [], total = 0, loading = false, done = false, sel = new Set(), cur = -1, groupsOffset = 0;
+const $ = id => document.getElementById(id);
+const gb = b => b >= 1e9 ? (b/1e9).toFixed(2)+" GB" : (b/1e6).toFixed(1)+" MB";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function toast(t) { const e = $("toast"); e.textContent = t; e.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = "none", 3500); }
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:"POST", headers:{"Content-Type":"application/json","X-KairoPhoto":"1"}, body:JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error(j.error || r.status);
+  return j;
+}
+
+async function loadStats() {
+  stats = await api("/api/stats");
+  $("summary").textContent = `${stats.photos.count} 张照片 · ${stats.videos.count} 个视频 · ${gb(stats.all.bytes)}` +
+    (stats.suggest_delete.count ? ` · 建议删除 ${stats.suggest_delete.count} 个，可释放 ${gb(stats.suggest_delete.bytes)}` : "");
+  $("chips").innerHTML = VIEWS.map(v => {
+    const n = v.key === "all" ? stats.all.count : v.key === "photo" ? stats.photos.count : v.key === "video" ? stats.videos.count : (v.stat ? v.stat(stats) || 0 : 0);
+    if (!n && !["all","photo","video","suggest","trashed"].includes(v.key)) return "";
+    return `<span class="chip${v === view ? " on" : ""}" data-k="${v.key}">${v.label}<b>${n}${v.unit||""}</b></span>`;
+  }).join("");
+  const m = $("month"), keep = m.value;
+  m.innerHTML = `<option value="">全部时间</option>` + stats.months.map(x => `<option value="${x.month}">${x.month}（${x.count}）</option>`).join("");
+  m.value = keep;
+  $("notice").textContent = stats.trash_dir ? "" : "提示：还没有设置回收站目录，删除功能不可用。请先运行：kairophoto config trash <目录>";
+}
+
+function query(offset) {
+  const p = new URLSearchParams({ ...view.f, limit:PAGE, offset, sort:$("sort").value });
+  const q = $("q").value.trim(); if (q) p.set("q", q);
+  const m = $("month").value;
+  if (m) { p.set("from", m + "-01"); const [y, mo] = m.split("-").map(Number); p.set("to", mo === 12 ? `${y+1}-01-01` : `${y}-${String(mo+1).padStart(2,"0")}-01`); }
+  return "/api/files?" + p;
+}
+function tile(f, i, groupBest) {
+  const b = [];
+  if (f.kind === "video") b.push(`<span class="badge">▶ ${f.duration ? Math.round(f.duration)+"s" : ""}</span>`);
+  if (groupBest === true) b.push(`<span class="badge keep">保留</span>`);
+  else if (f.suggest_delete) b.push(`<span class="badge del">建议删除</span>`);
+  for (const k of f.flags) if (["selfie","screenshot","blurry","dark"].includes(k) && !(groupBest !== undefined && k === "screenshot")) b.push(`<span class="badge">${FLAG_CN[k]}</span>`);
+  const cls = ["tile", sel.has(f.id) ? "sel" : "", f.suggest_delete ? "suggest" : ""].join(" ");
+  return `<div class="${cls}" data-i="${i}" data-id="${f.id}"><img loading="lazy" src="/thumb/${f.id}.webp" alt=""><span class="check"></span><div class="badges">${b.join("")}</div></div>`;
+}
+
+async function reload() {
+  items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; window.scrollTo(0, 0);
+  $("restore").style.display = view.key === "trashed" ? "" : "none";
+  $("trash").style.display = view.key === "trashed" ? "none" : "";
+  await more();
+}
+async function more() {
+  if (loading || done) return;
+  loading = true; $("more").textContent = "加载中…";
+  try {
+    if (view.groups) {
+      const g = await api(`/api/groups?kind=${view.groups}&limit=40&offset=${groupsOffset}`);
+      groupsOffset += g.list.length;
+      const byId = new Map(g.files.map(f => [f.id, f]));
+      let html = "";
+      for (const grp of g.list) {
+        const fs = grp.files.map(id => byId.get(id)).filter(Boolean);
+        const start = items.length; items.push(...fs);
+        const dels = fs.filter(f => f.suggest_delete);
+        html += `<div class="group"><div class="head"><span>${grp.kind === "exact" ? "完全相同" : "相似"} · ${fs.length} 张 · ${esc(fs[0]?.taken)}</span>` +
+          (dels.length ? `<button data-del="${dels.map(f=>f.id).join(",")}">删除建议的 ${dels.length} 张（${gb(dels.reduce((a,f)=>a+f.size,0))}）</button>` : "") +
+          `</div><div class="grid">${fs.map((f, k) => tile(f, start + k, grp.best === f.id)).join("")}</div></div>`;
+      }
+      $("content").insertAdjacentHTML("beforeend", html);
+      total = g.groups; done = groupsOffset >= g.groups || !g.list.length;
+      $("more").textContent = done ? (g.groups ? `共 ${g.groups} 组，建议删除的可释放 ${gb(g.bytes_to_free)}` : "没有这类照片") : "";
+    } else {
+      const r = await api(query(items.length));
+      total = r.total;
+      let grid = $("content").querySelector(".grid");
+      if (!grid) { $("content").innerHTML = `<div class="grid"></div>`; grid = $("content").querySelector(".grid"); }
+      grid.insertAdjacentHTML("beforeend", r.files.map((f, k) => tile(f, items.length + k)).join(""));
+      items.push(...r.files);
+      done = items.length >= total || !r.files.length;
+      $("more").textContent = done ? (total ? `共 ${total} 个，${gb(r.bytes)}` : "这里是空的") : "";
+    }
+  } catch (e) { $("more").textContent = "出错了：" + e.message; }
+  loading = false;
+}
+
+function refreshSel() {
+  $("bar").classList.toggle("show", sel.size > 0);
+  document.body.classList.toggle("selecting", sel.size > 0);
+  const bytes = items.filter(f => sel.has(f.id)).reduce((a, f) => a + f.size, 0);
+  $("selinfo").textContent = `已选 ${sel.size} 个（${gb(bytes)}）`;
+  document.querySelectorAll(".tile").forEach(t => t.classList.toggle("sel", sel.has(+t.dataset.id)));
+}
+let lastClick = -1;
+$("content").addEventListener("click", e => {
+  const del = e.target.closest("button[data-del]");
+  if (del) { doTrash(del.dataset.del.split(",").map(Number)); return; }
+  const t = e.target.closest(".tile"); if (!t) return;
+  const i = +t.dataset.i, id = +t.dataset.id;
+  if (e.target.classList.contains("check") || sel.size || e.ctrlKey || e.metaKey || e.shiftKey) {
+    if (e.shiftKey && lastClick >= 0) { const [a, b] = [Math.min(lastClick, i), Math.max(lastClick, i)]; for (let k = a; k <= b; k++) sel.add(items[k].id); }
+    else if (sel.has(id)) sel.delete(id); else sel.add(id);
+    lastClick = i; refreshSel(); return;
+  }
+  open(i);
+});
+$("chips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; location.hash = "v=" + c.dataset.k; });
+window.addEventListener("hashchange", () => { view = viewFromHash(); sel.clear(); refreshSel(); loadStats(); reload(); });
+function viewFromHash() { const k = new URLSearchParams(location.hash.slice(1)).get("v"); return VIEWS.find(v => v.key === k) || VIEWS[0]; }
+$("selall").onclick = () => { items.forEach(f => sel.add(f.id)); refreshSel(); };
+$("selnone").onclick = () => { sel.clear(); refreshSel(); };
+$("trash").onclick = () => doTrash([...sel]);
+$("restore").onclick = () => doRestore([...sel]);
+for (const id of ["month", "sort"]) $(id).onchange = reload;
+let qt; $("q").oninput = () => { clearTimeout(qt); qt = setTimeout(reload, 300); };
+window.addEventListener("scroll", () => { if (innerHeight + scrollY > document.body.offsetHeight - 1200) more(); });
+
+async function doTrash(ids) {
+  if (!ids.length) return;
+  if (!stats.trash_dir) { toast("还没有设置回收站目录：kairophoto config trash <目录>"); return; }
+  const bytes = items.filter(f => ids.includes(f.id)).reduce((a, f) => a + f.size, 0);
+  if (!confirm(`把 ${ids.length} 个文件（${gb(bytes)}）移到回收站目录？\n${stats.trash_dir}\n\n原文件会被移走，可以在“回收站”里恢复。`)) return;
+  try {
+    const r = await api("/api/trash", { ids });
+    const ok = r.results.filter(x => x.ok).length, bad = r.results.filter(x => !x.ok);
+    toast(`已移到回收站 ${ok} 个` + (bad.length ? `，${bad.length} 个失败：${bad[0].error}` : ""));
+    ids.forEach(id => sel.delete(id)); refreshSel(); closeView(); await loadStats(); await reload();
+  } catch (e) { toast("失败：" + e.message); }
+}
+async function doRestore(ids) {
+  if (!ids.length) return;
+  try {
+    const r = await api("/api/restore", { ids });
+    const ok = r.results.filter(x => x.ok).length, bad = r.results.filter(x => !x.ok);
+    toast(`已恢复 ${ok} 个` + (bad.length ? `，${bad.length} 个失败：${bad[0].error}` : ""));
+    ids.forEach(id => sel.delete(id)); refreshSel(); closeView(); await loadStats(); await reload();
+  } catch (e) { toast("失败：" + e.message); }
+}
+
+// the server writes its reasons in English (for scripts and agents); shown here in Chinese
+function reasonCN(r) {
+  if (!r) return "";
+  let m;
+  if ((m = r.match(/^an exact copy of (.*)$/))) return `与 ${m[1]} 完全相同`;
+  if ((m = r.match(/^nearly the same as (.*) \(sharpness (\d+) against (\d+)\)$/))) return `与 ${m[1]} 几乎相同，清晰度 ${m[2]}（那张 ${m[3]}）`;
+  if ((m = r.match(/^nearly the same as (.*) \(that one is larger or older\)$/))) return `与 ${m[1]} 几乎相同（那张更大或更早）`;
+  if (r.startsWith("blurry and dark")) return "又暗又模糊，可能是误拍";
+  if (r === "very blurry") return "非常模糊";
+  if (r.startsWith("a video under")) return "不到 1.5 秒的视频";
+  return r;
+}
+
+// ------------------------------------------------------------------------------------------------ the viewer
+async function open(i) {
+  if (i < 0 || i >= items.length) return;
+  cur = i;
+  const f = items[i];
+  $("view").classList.add("show");
+  $("stage").innerHTML = f.kind === "video"
+    ? `<video src="/original/${f.id}" poster="/preview/${f.id}.webp" controls autoplay playsinline></video>`
+    : `<img src="/thumb/${f.id}.webp"><img src="/preview/${f.id}.webp" style="display:none" onload="this.previousElementSibling.remove();this.style.display=''">`;
+  const d = await api(`/api/file/${f.id}`).catch(() => f);
+  const rows = [["路径", `<span class="path">${esc(d.path)}</span>`], ["时间", esc(d.taken)], ["尺寸", `${d.width} × ${d.height}`], ["大小", gb(d.size)]];
+  if (d.duration) rows.push(["时长", d.duration.toFixed(1) + " 秒"]);
+  if (d.make || d.model) rows.push(["相机", esc([d.make, d.model].filter(Boolean).join(" "))]);
+  if (d.lens) rows.push(["镜头", esc(d.lens)]);
+  if (d.lat !== undefined) rows.push(["位置", `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`]);
+  if (d.flags.length) rows.push(["标记", d.flags.map(k => FLAG_CN[k] || k).join("、")]);
+  rows.push(["清晰度", d.sharpness.toFixed(0)], ["亮度", d.brightness.toFixed(0)]);
+  if (d.group) rows.push(["分组", `${d.group_kind === "exact" ? "完全相同" : "相似"} · ${d.group_files.length} 张 · ${d.best ? "推荐保留这张" : "不是推荐保留的那张"}`]);
+  if (d.error) rows.push(["错误", esc(d.error)]);
+  $("side").innerHTML = (d.reason ? `<div class="reason">建议删除：${esc(reasonCN(d.reason))}</div>` : "") +
+    `<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}</table><p class="row">` +
+    (d.status === "trashed" ? `<button class="primary" id="vrestore">恢复</button>` : `<button class="danger" id="vtrash">移到回收站</button>`) +
+    `<a href="/original/${d.id}?download=1"><button>下载原文件</button></a></p>`;
+  if ($("vtrash")) $("vtrash").onclick = () => doTrash([d.id]);
+  if ($("vrestore")) $("vrestore").onclick = () => doRestore([d.id]);
+  for (const k of [i - 1, i + 1]) if (items[k]) new Image().src = `/preview/${items[k].id}.webp`;   // the neighbours, ahead
+}
+function closeView() { $("view").classList.remove("show"); $("stage").innerHTML = ""; cur = -1; }
+$("close").onclick = closeView;
+$("prev").onclick = () => open(cur - 1);
+$("next").onclick = () => { if (cur + 1 >= items.length) more().then(() => open(cur + 1)); else open(cur + 1); };
+document.addEventListener("keydown", e => {
+  if (cur < 0) return;
+  if (e.key === "Escape") closeView();
+  else if (e.key === "ArrowLeft") $("prev").onclick();
+  else if (e.key === "ArrowRight") $("next").onclick();
+  else if (e.key === "Delete" && items[cur]) (view.key === "trashed" ? doRestore : doTrash)([items[cur].id]);
+});
+
+view = viewFromHash();
+// #open=<id>: that file opened at once (a link to one picture)
+async function openFromHash() {
+  const id = +new URLSearchParams(location.hash.slice(1)).get("open");
+  if (!id) return;
+  let i = items.findIndex(f => f.id === id);
+  if (i < 0) { const f = await api(`/api/file/${id}`).catch(() => null); if (!f) return; items.push(f); i = items.length - 1; }
+  open(i);
+}
+loadStats().then(reload).then(openFromHash).catch(e => { $("notice").textContent = "无法读取目录信息：" + e.message; });
+</script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+// scan.cpp — the scan: walk, compare with the catalogue, analyse in a pool of threads, save in batches.
+#include "core/scan.hpp"
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include "core/analyze.hpp"
+#include "core/image.hpp"
+#include "platform/platform.hpp"
+
+namespace kp {
+
+using Clock = std::chrono::steady_clock;
+static double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+
+static std::string ext_of(const std::string& path) {
+    const size_t dot = path.find_last_of('.'), slash = path.find_last_of("\\/");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+    std::string e = path.substr(dot + 1);
+    for (auto& c : e) c = char(std::tolower((unsigned char)c));
+    return e;
+}
+
+ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress) {
+    ScanReport rep;
+    const auto t0 = Clock::now();
+    const int64_t scan_ms = platform::now_ms();
+    const Tools tools = find_tools();
+    const std::string trash = lib.setting("trash_dir");
+    const std::vector<std::string> skip = {lib.data(), trash.empty() ? std::string("|") : trash};
+
+    // 1. what to analyse
+    std::vector<FileInfo> todo;
+    std::vector<int64_t> seen;
+    std::vector<int64_t> roots;
+    ScanProgress pr;
+    auto last = Clock::now();
+    for (auto& r : opt.roots) {
+        const std::string root = platform::absolute(r);
+        if (!platform::is_dir(root)) throw std::runtime_error("not a folder: " + r);
+        const int64_t rid = lib.root_id(root);
+        roots.push_back(rid);
+        auto known = lib.known(rid);
+        platform::walk(root, skip, [&](const platform::DirEntry& e) {
+            const std::string ext = ext_of(e.path);
+            const bool photo = is_photo_ext(ext) || is_other_still_ext(ext), video = is_video_ext(ext);
+            if (!photo && !video) { rep.skipped_other++; return; }
+            rep.listed++;
+            pr.listed++;
+            auto it = known.find(platform::key_of(e.path));
+            if (!opt.force && it != known.end() && it->second.size == int64_t(e.size) && it->second.mtime == e.mtime && it->second.version == kAnalysisVersion &&
+                it->second.status != "trashed") {
+                seen.push_back(it->second.id);
+                rep.unchanged++;
+                pr.unchanged++;
+            } else {
+                FileInfo f;
+                f.root_id = rid; f.path = e.path; f.size = e.size; f.mtime = e.mtime; f.ext = ext; f.kind = video ? "video" : "photo";
+                f.rel = e.path.size() > root.size() ? e.path.substr(root.size() + (root.back() == '\\' ? 0 : 1)) : e.path;
+                todo.push_back(std::move(f));
+            }
+            if (progress && since(last) > 0.5) { last = Clock::now(); pr.seconds = since(t0); progress(pr); }
+        }, [&](const std::string& p, const std::string& e) { if (rep.error_samples.size() < 20) rep.error_samples.push_back({p, "cannot read the folder: " + e}); });
+    }
+    lib.touch_seen(seen, scan_ms);
+    rep.walk_seconds = since(t0);
+    pr.walking = false;
+    pr.todo = int64_t(todo.size());
+
+    // 2. analysis: photos on every thread, videos (ffmpeg, itself threaded) on a few. Results are saved by this thread.
+    const int threads = opt.threads > 0 ? opt.threads : int(std::max(1u, std::thread::hardware_concurrency()));
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<FileInfo> done;
+    std::atomic<size_t> next_photo{0}, next_video{0};
+    std::vector<size_t> photos, videos;
+    for (size_t i = 0; i < todo.size(); i++) (todo[i].kind == "video" ? videos : photos).push_back(i);
+    std::atomic<int> running{0};
+    auto worker = [&](std::vector<size_t>& list, std::atomic<size_t>& next) {
+        for (;;) {
+            if (opt.stop && opt.stop->load()) break;
+            const size_t k = next++;
+            if (k >= list.size()) break;
+            FileInfo f = std::move(todo[list[k]]);
+            analyze(f, lib, tools);
+            std::lock_guard<std::mutex> l(mu);
+            done.push_back(std::move(f));
+            cv.notify_one();
+        }
+        std::lock_guard<std::mutex> l(mu);
+        running--;
+        cv.notify_one();
+    };
+    std::vector<std::thread> pool;
+    const int vthreads = videos.empty() ? 0 : std::max(1, std::min(opt.video_threads, threads));
+    running = threads + vthreads;
+    for (int i = 0; i < threads; i++) pool.emplace_back(worker, std::ref(photos), std::ref(next_photo));
+    for (int i = 0; i < vthreads; i++) pool.emplace_back(worker, std::ref(videos), std::ref(next_video));
+    std::vector<FileInfo> batch;
+    auto flush = [&] {
+        for (auto& f : batch) {
+            rep.analysed++;
+            if (f.status != "ok") { rep.errors++; if (rep.error_samples.size() < 20) rep.error_samples.push_back({f.path, f.error}); }
+            else if (f.kind == "video") rep.videos++; else rep.photos++;
+        }
+        lib.save(batch);
+        batch.clear();
+    };
+    auto last_save = Clock::now();
+    for (;;) {
+        std::unique_lock<std::mutex> l(mu);
+        cv.wait_for(l, std::chrono::milliseconds(300), [&] { return !done.empty() || running == 0; });
+        while (!done.empty()) { batch.push_back(std::move(done.front())); done.pop_front(); }
+        const bool finished = running == 0 && done.empty();
+        l.unlock();
+        pr.done = rep.analysed + int64_t(batch.size());
+        pr.errors = rep.errors;
+        for (auto& f : batch) if (f.status != "ok") pr.errors++;
+        if (batch.size() >= 200 || (!batch.empty() && since(last_save) > 2.0) || finished) { flush(); last_save = Clock::now(); }
+        if (progress && since(last) > 0.5) { last = Clock::now(); pr.seconds = since(t0); progress(pr); }
+        if (finished) break;
+    }
+    for (auto& t : pool) t.join();
+    rep.stopped = opt.stop && opt.stop->load() && rep.analysed < int64_t(todo.size());
+    // 3. what is gone, then groups and suggestions over everything (a stopped scan keeps both as they were)
+    if (!rep.stopped) {
+        for (auto rid : roots) rep.missing += lib.mark_missing(rid, scan_ms);
+        rep.groups = lib.regroup();
+    }
+    rep.seconds = since(t0);
+    if (progress) { pr.done = rep.analysed; pr.seconds = rep.seconds; progress(pr); }
+    return rep;
+}
+
+}  // namespace kp

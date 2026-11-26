@@ -1,0 +1,336 @@
+// kairophoto — scan photo and video folders into a catalogue (SQLite + WebP thumbnails), find duplicates, screenshots,
+// selfies and poor pictures, browse them on a local web page, and move what is not wanted to a trash folder.
+// Every command takes --json and then prints one JSON document on stdout (for scripts and coding agents).
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+#include "core/analyze.hpp"
+#include "core/library.hpp"
+#include "core/scan.hpp"
+#include "platform/platform.hpp"
+#include "web/server.hpp"
+
+using namespace kp;
+using json::Value;
+
+namespace {
+
+struct Usage : std::runtime_error { using std::runtime_error::runtime_error; };
+
+struct Args {
+    std::vector<std::string> pos;
+    std::map<std::string, std::string> opt;
+    bool has(const std::string& k) const { return opt.count(k) > 0; }
+    std::string get(const std::string& k, const std::string& d = "") const { auto i = opt.find(k); return i == opt.end() ? d : i->second; }
+    int64_t num(const std::string& k, int64_t d) const {
+        auto i = opt.find(k);
+        if (i == opt.end()) return d;
+        char* end = nullptr;
+        const long long v = std::strtoll(i->second.c_str(), &end, 10);
+        if (end == i->second.c_str() || *end) throw Usage("--" + k + " needs a whole number, got \"" + i->second + "\"");
+        return v;
+    }
+};
+Args parse(int argc, char** argv, const std::set<std::string>& values, const std::set<std::string>& flags) {
+    Args a;
+    for (int i = 2; i < argc; i++) {
+        std::string s = argv[i];
+        if (s.size() > 2 && s.compare(0, 2, "--") == 0) {
+            std::string k = s.substr(2), v;
+            const size_t eq = k.find('=');
+            if (eq != std::string::npos) { v = k.substr(eq + 1); k = k.substr(0, eq); }
+            if (flags.count(k) || k == "json") { a.opt[k] = "1"; continue; }
+            if (!values.count(k) && k != "data") throw Usage("unknown option --" + k);
+            if (eq == std::string::npos) { if (i + 1 >= argc) throw Usage("--" + k + " needs a value"); v = argv[++i]; }
+            a.opt[k] = v;
+        } else a.pos.push_back(s);
+    }
+    return a;
+}
+
+bool g_json = false;
+void emit(const Value& v, const std::string& text) {
+    if (g_json) std::printf("%s\n", v.dump(2).c_str()); else std::printf("%s", text.c_str());
+    std::fflush(stdout);
+}
+std::string gb(int64_t b) { char s[32]; if (b >= 1000000000) snprintf(s, sizeof s, "%.2f GB", b / 1e9); else snprintf(s, sizeof s, "%.1f MB", b / 1e6); return s; }
+Library open_library(const Args& a) { return Library(a.has("data") ? a.get("data") : platform::data_dir()); }
+std::vector<int64_t> ids_from(const std::vector<std::string>& pos, size_t from) {
+    std::vector<int64_t> ids;
+    for (size_t i = from; i < pos.size(); i++) {
+        char* end = nullptr;
+        const long long v = std::strtoll(pos[i].c_str(), &end, 10);
+        if (end == pos[i].c_str() || *end) throw Usage("not a file id: " + pos[i]);
+        ids.push_back(v);
+    }
+    return ids;
+}
+
+std::atomic<bool> g_stop{false};
+
+// ---------------------------------------------------------------------------------------------------------- commands
+int cmd_scan(int argc, char** argv) {
+    Args a = parse(argc, argv, {"threads"}, {"force", "quiet"});
+    if (a.pos.empty()) throw Usage("which folders? kairophoto scan <folder> [<folder>...]");
+    Library lib = open_library(a);
+    ScanOptions o;
+    o.roots = a.pos;
+    o.threads = int(a.num("threads", 0));
+    o.force = a.has("force");
+    o.stop = &g_stop;
+    platform::on_interrupt([] { g_stop = true; std::fprintf(stderr, "\nstopping: what is done is kept; scan again to go on\n"); });
+    const bool quiet = a.has("quiet");
+    ScanReport r = scan(lib, o, [&](const ScanProgress& p) {
+        if (quiet) return;
+        if (p.walking) std::fprintf(stderr, "\rlisting: %lld files (%lld unchanged)   ", (long long)p.listed, (long long)p.unchanged);
+        else std::fprintf(stderr, "\ranalysing: %lld / %lld (%.0f a second), %lld errors   ", (long long)p.done, (long long)p.todo,
+                          p.seconds > 0 ? p.done / std::max(0.001, p.seconds) : 0.0, (long long)p.errors);
+    });
+    if (!quiet) std::fprintf(stderr, "\n");
+    Value v = Value::object({{"ok", !r.stopped}, {"stopped", r.stopped}, {"listed", r.listed}, {"unchanged", r.unchanged}, {"analysed", r.analysed},
+                             {"photos", r.photos}, {"videos", r.videos}, {"errors", r.errors}, {"missing", r.missing}, {"groups", r.groups},
+                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}});
+    Value errs = Value::array();
+    for (auto& e : r.error_samples) errs.push(Value::object({{"path", e.first}, {"error", e.second}}));
+    v.set("error_samples", errs);
+    char t[512];
+    snprintf(t, sizeof t, "%s %lld files in %.1f s: %lld analysed (%lld photos, %lld videos), %lld unchanged, %lld errors, %lld gone; %d duplicate groups\n",
+             r.stopped ? "stopped after" : "scanned", (long long)r.listed, r.seconds, (long long)r.analysed, (long long)r.photos, (long long)r.videos,
+             (long long)r.unchanged, (long long)r.errors, (long long)r.missing, r.groups);
+    std::string text = t;
+    for (size_t i = 0; i < r.error_samples.size() && i < 5; i++) text += "  error: " + r.error_samples[i].first + ": " + r.error_samples[i].second + "\n";
+    if (!find_tools().ffmpeg.size()) text += "  note: ffmpeg not found (next to kairophoto, in its ffmpeg folder or on PATH): videos are listed without details\n";
+    emit(v, text);
+    return r.stopped ? 1 : 0;
+}
+
+int cmd_status(int argc, char** argv) {
+    Args a = parse(argc, argv, {}, {});
+    Library lib = open_library(a);
+    Value s = lib.stats();
+    std::string t = "catalogue: " + lib.data() + "\n";
+    t += "files: " + std::to_string(s["all"]["count"].integer()) + " (" + gb(s["all"]["bytes"].integer()) + "): " + std::to_string(s["photos"]["count"].integer()) +
+         " photos, " + std::to_string(s["videos"]["count"].integer()) + " videos\n";
+    t += "suggested for deletion: " + std::to_string(s["suggest_delete"]["count"].integer()) + " (" + gb(s["suggest_delete"]["bytes"].integer()) + ")\n";
+    t += "groups: ";
+    for (auto& g : s["groups"].members()) t += g.first + " " + std::to_string(g.second.integer()) + "  ";
+    t += "\ncategories: ";
+    for (auto& c : s["categories"].members()) t += c.first + " " + std::to_string(c.second.integer()) + "  ";
+    t += "\nflags: ";
+    for (auto& c : s["flags"].members()) t += c.first + " " + std::to_string(c.second.integer()) + "  ";
+    t += "\nerrors " + std::to_string(s["errors"]["count"].integer()) + ", gone " + std::to_string(s["missing"]["count"].integer()) + ", in the trash " +
+         std::to_string(s["trashed"]["count"].integer()) + "\n";
+    t += "trash folder: " + (s["trash_dir"].str().empty() ? std::string("(not set: kairophoto config trash <folder>)") : s["trash_dir"].str()) + "\nroots:";
+    for (auto& r : s["roots"].items()) t += " " + r.str();
+    emit(s, t + "\n");
+    return 0;
+}
+
+int cmd_query(int argc, char** argv) {
+    Args a = parse(argc, argv, {"category", "kind", "flag", "group", "q", "from", "to", "sort", "limit", "offset", "status"}, {"suggest", "grouped"});
+    Library lib = open_library(a);
+    Value f = Value::object();
+    for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status"}) if (a.has(k)) f.set(k, a.get(k));
+    for (const char* k : {"group", "limit", "offset"}) if (a.has(k)) f.set(k, a.num(k, 0));
+    if (a.has("suggest")) f.set("suggest", true);
+    if (a.has("grouped")) f.set("grouped", true);
+    Value r = lib.query(f);
+    std::string t;
+    for (auto& x : r["files"].items()) {
+        std::string flags;
+        for (auto& fl : x["flags"].items()) flags += (flags.empty() ? "" : ",") + fl.str();
+        char line[160];
+        snprintf(line, sizeof line, "%8lld  %-19s  %-10s  %9s  ", (long long)x["id"].integer(), x["taken"].str().c_str(), x["category"].str().c_str(), gb(x["size"].integer()).c_str());
+        t += line + x["path"].str() + (flags.empty() ? "" : "  [" + flags + "]") + (x["reason"].str().empty() ? "" : "  suggest delete: " + x["reason"].str()) + "\n";
+    }
+    t += std::to_string(r["files"].size()) + " of " + std::to_string(r["total"].integer()) + " (" + gb(r["bytes"].integer()) + ")\n";
+    emit(r, t);
+    return 0;
+}
+
+int cmd_dupes(int argc, char** argv) {
+    Args a = parse(argc, argv, {"kind", "limit", "offset"}, {});
+    Library lib = open_library(a);
+    Value g = lib.groups(a.get("kind"), int(a.num("limit", 50)), int(a.num("offset", 0)));
+    std::string t;
+    for (auto& x : g["list"].items()) {
+        t += "group " + std::to_string(x["group"].integer()) + " (" + x["kind"].str() + ", " + std::to_string(x["count"].integer()) + "):\n";
+        Value files = lib.query(Value::object({{"group", x["group"].integer()}, {"sort", "group"}}))["files"];
+        for (auto& f : files.items())
+            t += std::string(f["best"].boolean() ? "  keep    " : "  delete? ") + std::to_string(f["id"].integer()) + "  " + f["path"].str() + "\n";
+    }
+    t += std::to_string(g["groups"].integer()) + " groups; deleting the suggested ones frees " + gb(g["bytes_to_free"].integer()) + "\n";
+    emit(g, t);
+    return 0;
+}
+
+int cmd_explain(int argc, char** argv) {
+    Args a = parse(argc, argv, {}, {});
+    if (a.pos.size() != 1) throw Usage("kairophoto explain <id>");
+    Library lib = open_library(a);
+    Value f = lib.file(ids_from(a.pos, 0)[0]);
+    if (f.is_null()) throw std::runtime_error("no such file in the catalogue");
+    Value why = Value::array();
+    const double sh = f["sharpness"].num(), br = f["brightness"].num();
+    for (auto& fl : f["flags"].items()) {
+        const std::string k = fl.str();
+        char b[200];
+        if (k == "blurry") snprintf(b, sizeof b, "blurry: sharpness %.0f is under %.0f (variance of the Laplacian at 320 px)", sh, kBlurryBelow);
+        else if (k == "dark") snprintf(b, sizeof b, "dark: mean brightness %.0f under %.0f, most pixels near black", br, kDarkMeanBelow);
+        else if (k == "overexposed") snprintf(b, sizeof b, "overexposed: more than %.0f%% of the pixels blown out", kBrightFracOver * 100);
+        else if (k == "tiny") snprintf(b, sizeof b, "tiny: the long side is under %d px", kTinyLongBelow);
+        else if (k == "short_video") snprintf(b, sizeof b, "short video: under %.1f s", kShortVideoUnder);
+        else if (k == "screenshot") snprintf(b, sizeof b, "screenshot: no camera in its metadata, and a screen's size, a screenshot's name or iOS's screenshot mark");
+        else if (k == "selfie") snprintf(b, sizeof b, "selfie: taken with the front camera (lens: %s)", f["lens"].str().c_str());
+        else if (k == "no_date") snprintf(b, sizeof b, "no date in the file: its time is the file's modification time");
+        else snprintf(b, sizeof b, "%s", k.c_str());
+        why.push(std::string(b));
+    }
+    f.set("why", why);
+    std::string t = f["path"].str() + "\n  category: " + f["category"].str() + ", taken " + f["taken"].str() + ", " + std::to_string(f["width"].integer()) + "x" +
+                    std::to_string(f["height"].integer()) + ", " + gb(f["size"].integer()) + "\n";
+    for (auto& w : why.items()) t += "  " + w.str() + "\n";
+    if (f.has("group")) t += "  in a group of " + std::to_string(f["group_files"].size()) + " (" + f["group_kind"].str() + ")" + (f["best"].boolean() ? ": the one to keep\n" : "\n");
+    if (f["suggest_delete"].boolean()) t += "  suggested for deletion: " + f["reason"].str() + "\n";
+    if (f.has("error")) t += "  error: " + f["error"].str() + "\n";
+    emit(f, t);
+    return 0;
+}
+
+int cmd_trash(int argc, char** argv, bool to_trash) {
+    Args a = parse(argc, argv, {}, {"dry-run", "suggested", "yes"});
+    Library lib = open_library(a);
+    std::vector<int64_t> ids = ids_from(a.pos, 0);
+    if (a.has("suggested")) {
+        if (!to_trash) throw Usage("--suggested is for trash");
+        Value r = lib.query(Value::object({{"suggest", true}, {"limit", int64_t(5000)}}));
+        for (auto& f : r["files"].items()) ids.push_back(f["id"].integer());
+        if (!a.has("dry-run") && !a.has("yes")) throw Usage("--suggested moves " + std::to_string(ids.size()) + " files: look first with --dry-run, then add --yes");
+    }
+    if (ids.empty()) throw Usage(std::string("which files? kairophoto ") + (to_trash ? "trash" : "restore") + " <id>... (ids from query, dupes or the web page)");
+    const bool dry = a.has("dry-run");
+    Value r = to_trash ? lib.trash(ids, dry) : lib.restore(ids, dry);
+    std::string t;
+    int ok = 0;
+    for (auto& x : r.items()) {
+        ok += x["ok"].boolean();
+        t += std::string(x["ok"].boolean() ? (dry ? "  would move " : "  moved ") : "  failed ") + x["path"].str(x["from"].str()) + "  ->  " +
+             x["to"].str(x["path"].str()) + (x.has("error") ? "  (" + x["error"].str() + ")" : "") + "\n";
+    }
+    t += std::to_string(ok) + " of " + std::to_string(r.size()) + (dry ? " would be moved (dry run)\n" : " moved\n");
+    emit(Value::object({{"results", r}, {"dry_run", dry}}), t);
+    return ok == int(r.size()) ? 0 : 1;
+}
+
+int cmd_config(int argc, char** argv) {
+    Args a = parse(argc, argv, {}, {});
+    Library lib = open_library(a);
+    if (a.pos.size() == 2 && a.pos[0] == "trash") {
+        const std::string dir = platform::absolute(a.pos[1]);
+        if (!platform::make_dirs(dir)) throw std::runtime_error("cannot make the folder " + dir);
+        for (auto& r : lib.roots()) {
+            const std::string rk = platform::key_of(r.second) + "\\", dk = platform::key_of(dir) + "\\";
+            if (dk.compare(0, rk.size(), rk) == 0) std::fprintf(stderr, "note: %s is inside the scanned folder %s; scans leave it out\n", dir.c_str(), r.second.c_str());
+        }
+        lib.set_setting("trash_dir", dir);
+        emit(Value::object({{"trash_dir", dir}}), "trash folder: " + dir + "\n");
+        return 0;
+    }
+    if (a.pos.empty() || (a.pos.size() == 1 && a.pos[0] == "show")) {
+        Value v = Value::object({{"catalogue", lib.data()}, {"trash_dir", lib.setting("trash_dir")}});
+        emit(v, "catalogue: " + lib.data() + "\ntrash folder: " + (lib.setting("trash_dir").empty() ? "(not set)" : lib.setting("trash_dir")) + "\n");
+        return 0;
+    }
+    throw Usage("kairophoto config trash <folder> | kairophoto config show");
+}
+
+int cmd_serve(int argc, char** argv) {
+    Args a = parse(argc, argv, {"port", "host"}, {});
+    Library lib = open_library(a);
+    ServeOptions o;
+    o.port = int(a.num("port", 8642));
+    o.host = a.get("host", "0.0.0.0");
+    return serve(lib, o);
+}
+
+int cmd_doctor(int argc, char** argv) {
+    Args a = parse(argc, argv, {}, {});
+    Value checks = Value::array();
+    std::string t;
+    bool all = true;
+    auto add = [&](const std::string& what, bool ok, const std::string& detail) {
+        checks.push(Value::object({{"check", what}, {"ok", ok}, {"detail", detail}}));
+        t += std::string(ok ? "ok    " : "FAIL  ") + what + ": " + detail + "\n";
+        all = all && ok;
+    };
+    try { Library lib = open_library(a); add("catalogue", true, lib.data()); add("trash folder", !lib.setting("trash_dir").empty(), lib.setting("trash_dir", "not set: kairophoto config trash <folder>")); }
+    catch (const std::exception& e) { add("catalogue", false, e.what()); }
+    const Tools tl = find_tools();
+    add("ffmpeg", !tl.ffmpeg.empty(), tl.ffmpeg.empty() ? "not found: videos (and gif, bmp, tiff) are listed without details" : tl.ffmpeg);
+    add("ffprobe", !tl.ffprobe.empty(), tl.ffprobe.empty() ? "not found" : tl.ffprobe);
+    emit(Value::object({{"ok", all}, {"checks", checks}}), t);
+    return all ? 0 : 1;
+}
+
+struct Command { const char* name; const char* summary; const char* usage; };
+const Command kCommands[] = {
+    {"scan", "scan folders into the catalogue (only new and changed files; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--quiet] [--json]"},
+    {"status", "what the catalogue holds: counts, groups, flags, the trash folder", "kairophoto status [--json]"},
+    {"query", "list files", "kairophoto query [--category photo|video|screenshot|selfie] [--kind photo|video] [--flag blurry|dark|overexposed|tiny|short_video|no_date]\n"
+                           "                 [--suggest] [--grouped] [--group ID] [--q TEXT] [--from 2024-01-01] [--to 2025-01-01]\n"
+                           "                 [--sort taken|size|path|group] [--status ok|trashed|missing|error|all] [--limit N] [--offset N] [--json]"},
+    {"dupes", "duplicate groups (exact copies, near duplicates) and the one to keep in each", "kairophoto dupes [--kind exact|similar] [--limit N] [--offset N] [--json]"},
+    {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
+    {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
+    {"restore", "move files back from the trash folder", "kairophoto restore <id>... [--dry-run] [--json]"},
+    {"config", "settings: the trash folder", "kairophoto config trash <folder> | config show [--json]"},
+    {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0]"},
+    {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
+};
+
+int help() {
+    std::printf("kairophoto - scan photo and video folders, find duplicates, screenshots, selfies and poor pictures, browse them on a web page.\n"
+                "The files are never changed; only `trash` (or the page) moves files, to the trash folder, and `restore` moves them back.\n\nCommands:\n");
+    for (auto& c : kCommands) std::printf("  %-8s %s\n", c.name, c.summary);
+    std::printf("\nEvery command takes --json (one JSON document on stdout) and --data <folder> (the catalogue; default %s).\n"
+                "Exit codes: 0 done, 1 failed, 2 wrong usage. `kairophoto <command> --help` shows its options.\n", platform::data_dir().c_str());
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2 || !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h") || !strcmp(argv[1], "help")) return help();
+    for (int i = 2; i < argc; i++) if (!strcmp(argv[i], "--json")) g_json = true;
+    const Command* cmd = nullptr;
+    for (auto& c : kCommands) if (!strcmp(c.name, argv[1])) cmd = &c;
+    auto fail = [&](int code, const std::string& kind, const std::string& msg, const std::string& hint) {
+        if (g_json) {
+            Value e = Value::object({{"code", kind}, {"message", msg}});
+            if (!hint.empty()) e.set("hint", hint);
+            std::printf("%s\n", Value::object({{"ok", false}, {"error", e}}).dump(2).c_str());
+        } else std::fprintf(stderr, "kairophoto: %s\n%s%s", msg.c_str(), hint.empty() ? "" : "  ", hint.empty() ? "" : (hint + "\n").c_str());
+        return code;
+    };
+    if (!cmd) return fail(2, "unknown_command", std::string("unknown command \"") + argv[1] + "\"", "kairophoto --help lists them");
+    for (int i = 2; i < argc; i++) if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { std::printf("%s\n", cmd->usage); return 0; }
+    try {
+        const std::string n = cmd->name;
+        if (n == "scan") return cmd_scan(argc, argv);
+        if (n == "status") return cmd_status(argc, argv);
+        if (n == "query") return cmd_query(argc, argv);
+        if (n == "dupes") return cmd_dupes(argc, argv);
+        if (n == "explain") return cmd_explain(argc, argv);
+        if (n == "trash") return cmd_trash(argc, argv, true);
+        if (n == "restore") return cmd_trash(argc, argv, false);
+        if (n == "config") return cmd_config(argc, argv);
+        if (n == "serve") return cmd_serve(argc, argv);
+        if (n == "doctor") return cmd_doctor(argc, argv);
+    } catch (const Usage& e) { return fail(2, "usage", e.what(), cmd->usage); }
+    catch (const std::exception& e) { return fail(1, "failed", e.what(), ""); }
+    return 0;
+}

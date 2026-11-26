@@ -1,0 +1,194 @@
+// tests.cpp — kairophoto's checks: pictures made here (JPEG through TurboJPEG, PNG through libpng), scanned into a
+// catalogue in a temporary folder, grouped, moved to the trash and back.
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <png.h>
+#include <random>
+#include <turbojpeg.h>
+#include "core/features.hpp"
+#include "core/image.hpp"
+#include "core/library.hpp"
+#include "core/scan.hpp"
+#include "platform/platform.hpp"
+
+using namespace kp;
+namespace fs = std::filesystem;
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+// a picture with structure: gradients and a few shapes, so that it has edges and a distinctive hash
+static Image make_picture(int w, int h, int seed, int dark = 0) {
+    Image im;
+    im.w = w; im.h = h;
+    im.rgb.resize(size_t(w) * h * 3);
+    std::mt19937 rng{static_cast<unsigned>(seed)};
+    struct Box { int x, y, s; uint8_t c[3]; };
+    std::vector<Box> boxes;
+    for (int i = 0; i < 12; i++) boxes.push_back({int(rng() % unsigned(w)), int(rng() % unsigned(h)), int(20 + rng() % unsigned(w / 4)), {uint8_t(rng()), uint8_t(rng()), uint8_t(rng())}});
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t* p = &im.rgb[(size_t(y) * w + x) * 3];
+            p[0] = uint8_t(x * 255 / w); p[1] = uint8_t(y * 255 / h); p[2] = uint8_t((x + y) * 127 / (w + h));
+            for (auto& b : boxes) if (std::abs(x - b.x) < b.s && std::abs(y - b.y) < b.s / 2) std::memcpy(p, b.c, 3);
+            if (dark) for (int c = 0; c < 3; c++) p[c] = uint8_t(p[c] / dark);
+        }
+    return im;
+}
+static void write_jpeg(const std::string& path, const Image& im, int quality) {
+    tjhandle tj = tjInitCompress();
+    unsigned char* buf = nullptr;
+    unsigned long n = 0;
+    tjCompress2(tj, im.rgb.data(), im.w, 0, im.h, TJPF_RGB, &buf, &n, TJSAMP_420, quality, 0);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    std::fwrite(buf, 1, n, f);
+    std::fclose(f);
+    tjFree(buf);
+    tjDestroy(tj);
+}
+static void write_png(const std::string& path, const Image& im) {
+    png_image p;
+    std::memset(&p, 0, sizeof p);
+    p.version = PNG_IMAGE_VERSION; p.width = unsigned(im.w); p.height = unsigned(im.h); p.format = PNG_FORMAT_RGB;
+    png_image_write_to_file(&p, path.c_str(), 0, im.rgb.data(), 0, nullptr);
+}
+
+// --bench N: a catalogue of N made-up files (a tenth of them near copies of another, some bursts), and how long the
+// catalogue's operations take on it
+static int bench(int n) {
+    const std::string dir = (fs::temp_directory_path() / ("kp_bench_" + platform::random_token(4))).string();
+    using Clk = std::chrono::steady_clock;
+    auto ms = [](Clk::time_point t) { return std::chrono::duration<double, std::milli>(Clk::now() - t).count(); };
+    std::mt19937_64 rng(42);
+    {
+        Library lib(dir);
+        const int64_t root = lib.root_id(dir);
+        auto t = Clk::now();
+        std::vector<FileInfo> batch;
+        int64_t when = 1700000000;
+        uint64_t last_hash = 0;
+        for (int i = 0; i < n; i++) {
+            FileInfo f;
+            f.root_id = root;
+            f.rel = "2024\\" + std::to_string(i / 500) + "\\IMG_" + std::to_string(i) + ".heic";
+            f.path = dir + "\\" + f.rel;
+            f.ext = "heic"; f.kind = i % 20 == 0 ? "video" : "photo";
+            f.size = 1000000 + rng() % 4000000; f.mtime = when * 1000;
+            f.hash = platform::random_token(16);
+            f.width = 4032; f.height = 3024;
+            when += (rng() % 10 == 0) ? 2 : 600;                                  // bursts now and then
+            f.taken = when; f.taken_text = "2024-01-01 00:00:00";
+            const bool near = rng() % 10 == 0 && last_hash;
+            f.phash = near ? last_hash ^ (1ull << (rng() % 64)) ^ (1ull << (rng() % 64)) : rng();
+            f.dhash = f.phash;
+            last_hash = f.phash;
+            f.sharpness = 500 + double(rng() % 3000); f.brightness = 120;
+            f.flags = (rng() % 50 == 0) ? kScreenshot : 0;
+            f.category = f.flags ? "screenshot" : f.kind;
+            f.thumb = f.hash;
+            batch.push_back(f);
+            if (batch.size() == 2000) { lib.save(batch); batch.clear(); }
+        }
+        lib.save(batch);
+        std::printf("save %d rows      %8.0f ms\n", n, ms(t));
+        t = Clk::now(); auto k = lib.known(root); std::printf("known (index)      %8.0f ms (%zu)\n", ms(t), k.size());
+        t = Clk::now(); int g = lib.regroup(); std::printf("regroup            %8.0f ms (%d groups)\n", ms(t), g);
+        t = Clk::now(); g = lib.regroup(); std::printf("regroup again      %8.0f ms (nothing changed)\n", ms(t));
+        t = Clk::now(); auto st = lib.stats(); std::printf("stats              %8.0f ms\n", ms(t));
+        t = Clk::now(); auto q = lib.query(json::Value::object({{"limit", int64_t(300)}})); std::printf("query, first page  %8.0f ms (total %lld)\n", ms(t), (long long)q["total"].integer());
+        t = Clk::now(); q = lib.query(json::Value::object({{"limit", int64_t(300)}, {"offset", int64_t(n / 2)}})); std::printf("query, middle page %8.0f ms\n", ms(t));
+        t = Clk::now(); q = lib.query(json::Value::object({{"suggest", true}, {"limit", int64_t(300)}})); std::printf("query, suggested   %8.0f ms (total %lld)\n", ms(t), (long long)q["total"].integer());
+        t = Clk::now(); q = lib.query(json::Value::object({{"q", "IMG_9999"}, {"limit", int64_t(300)}})); std::printf("query, text        %8.0f ms\n", ms(t));
+        t = Clk::now(); auto gr = lib.groups("similar", 40, 0); std::printf("groups, first page %8.0f ms (%lld groups)\n", ms(t), (long long)gr["groups"].integer());
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--bench") return bench(std::atoi(argv[2]));
+    // features: a picture and its re-encoded, slightly shrunk copy hash alike; another picture does not
+    {
+        Image a = make_picture(800, 600, 1), b = resize_fit(a, 700), c = make_picture(800, 600, 2);
+        const Features fa = compute_features(a), fb = compute_features(b), fc = compute_features(c);
+        CHECK(hamming(fa.phash, fb.phash) <= 4);
+        CHECK(hamming(fa.phash, fc.phash) > 12);
+        Image blurred = a;                                               // a 9 x 9 box blur
+        for (int y = 0; y < a.h; y++)
+            for (int x = 0; x < a.w; x++)
+                for (int c = 0; c < 3; c++) {
+                    int s = 0, n = 0;
+                    for (int dy = -4; dy <= 4; dy++) for (int dx = -4; dx <= 4; dx++) {
+                        const int yy = y + dy, xx = x + dx;
+                        if (yy >= 0 && yy < a.h && xx >= 0 && xx < a.w) { s += a.rgb[(size_t(yy) * a.w + xx) * 3 + c]; n++; }
+                    }
+                    blurred.rgb[(size_t(y) * a.w + x) * 3 + c] = uint8_t(s / n);
+                }
+        const Features fbl = compute_features(blurred);
+        CHECK(fa.sharpness > fbl.sharpness * 3);
+        Image o = orient(a, 6);
+        CHECK(o.w == 600 && o.h == 800);
+        CHECK(std::memcmp(&o.rgb[(0 * 600 + 599) * 3], &a.rgb[0], 3) == 0);   // turned 90 clockwise: the top-left corner goes top-right
+    }
+    const std::string dir = (fs::temp_directory_path() / ("kp_test_" + platform::random_token(4))).string();
+    const std::string photos = dir + "\\photos", data = dir + "\\data", trash = dir + "\\trash";
+    fs::create_directories(photos + "\\sub");
+    Image base = make_picture(1600, 1200, 7);
+    write_jpeg(photos + "\\a.jpg", base, 92);
+    fs::copy_file(photos + "\\a.jpg", photos + "\\sub\\a copy.jpg");                    // an exact copy
+    write_jpeg(photos + "\\a_resaved.jpg", resize_fit(base, 1500), 80);                 // nearly the same
+    write_jpeg(photos + "\\other.jpg", make_picture(1600, 1200, 9), 90);
+    write_png(photos + "\\Screen.png", make_picture(1170, 2532, 3));                    // a phone screen's size, no camera
+    write_jpeg(photos + "\\b.jpg", make_picture(1600, 1200, 21), 90);
+    fs::copy_file(photos + "\\b.jpg", photos + "\\sub\\b copy.jpg");                    // an exact copy, nothing else like it
+    write_jpeg(photos + "\\pocket.jpg", resize_fit(make_picture(1600, 1200, 11, 12), 40), 90);   // dark and smeared, tiny
+    {
+        Library lib(data);
+        lib.set_setting("trash_dir", trash);
+        ScanOptions o;
+        o.roots = {photos};
+        ScanReport r = scan(lib, o, nullptr);
+        CHECK(r.listed == 8);
+        CHECK(r.analysed == 8);
+        CHECK(r.errors == 0);
+        auto all = lib.query(json::Value::object({{"sort", "path"}}));
+        CHECK(all["total"].integer() == 8);
+        auto shots = lib.query(json::Value::object({{"category", "screenshot"}}));
+        CHECK(shots["total"].integer() == 1);
+        auto exact = lib.groups("exact", 10, 0);
+        CHECK(exact["groups"].integer() == 1);
+        auto similar = lib.groups("similar", 10, 0);
+        CHECK(similar["groups"].integer() == 1);                                       // a.jpg, its copy and the resaved one together
+        CHECK(similar["list"].size() == 1 && similar["list"][size_t(0)]["count"].integer() == 3);
+        auto sug = lib.query(json::Value::object({{"suggest", true}}));
+        CHECK(sug["total"].integer() >= 2);
+        // a second scan finds nothing to do
+        ScanReport r2 = scan(lib, o, nullptr);
+        CHECK(r2.unchanged == 8 && r2.analysed == 0);
+        // trash and back
+        int64_t id = 0;
+        for (auto& f : all["files"].items()) if (f["rel"].str() == "sub\\a copy.jpg") id = f["id"].integer();
+        CHECK(id != 0);
+        auto t = lib.trash({id}, false);
+        CHECK(t[size_t(0)]["ok"].boolean());
+        CHECK(!platform::exists(photos + "\\sub\\a copy.jpg"));
+        CHECK(platform::exists(trash + "\\photos\\sub\\a copy.jpg"));
+        CHECK(lib.query(json::Value::object())["total"].integer() == 7);
+        ScanReport r3 = scan(lib, o, nullptr);                                         // the trashed file is not "gone"
+        CHECK(r3.missing == 0);
+        auto b = lib.restore({id}, false);
+        CHECK(b[size_t(0)]["ok"].boolean());
+        CHECK(platform::exists(photos + "\\sub\\a copy.jpg"));
+        CHECK(lib.query(json::Value::object())["total"].integer() == 8);
+        // a file removed by hand is "missing" after the next scan
+        fs::remove(photos + "\\other.jpg");
+        ScanReport r4 = scan(lib, o, nullptr);
+        CHECK(r4.missing == 1);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,109 @@
+// library.hpp — the catalogue: one SQLite database (files, roots, groups, the trash log) and the thumbnails beside it.
+// The photos and videos themselves are only read, never moved, except by trash() and restore() on request.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "core/db.hpp"
+#include "json/json.hpp"
+
+namespace kp {
+
+// Raised when the analysis changes: files analysed by an older version are analysed again by the next scan.
+constexpr int kAnalysisVersion = 3;
+
+enum Flag : uint32_t {
+    kScreenshot = 1u << 0,
+    kSelfie = 1u << 1,
+    kBlurry = 1u << 2,
+    kDark = 1u << 3,
+    kOverexposed = 1u << 4,
+    kTiny = 1u << 5,
+    kShortVideo = 1u << 6,
+    kNoDate = 1u << 7,          // no date in the file: its time is the file's modification time
+    kPeople = 1u << 8,          // later: from the face detector
+    kLandscape = 1u << 9,
+    kDocument = 1u << 10,
+    kNoCamera = 1u << 11,       // no camera in its metadata: saved from an app or the web, or edited
+};
+struct FlagName { uint32_t bit; const char* name; };
+inline const FlagName kFlagNames[] = {{kScreenshot, "screenshot"}, {kSelfie, "selfie"}, {kBlurry, "blurry"}, {kDark, "dark"}, {kOverexposed, "overexposed"},
+                                      {kTiny, "tiny"}, {kShortVideo, "short_video"}, {kNoDate, "no_date"}, {kPeople, "people"},
+                                      {kLandscape, "landscape"}, {kDocument, "document"}, {kNoCamera, "no_camera"}};
+
+// What one scan finds out about a file.
+struct FileInfo {
+    int64_t id = 0, root_id = 0;
+    std::string path, rel, ext, kind;                 // kind: "photo" or "video"
+    uint64_t size = 0;
+    int64_t mtime = 0;
+    std::string hash;                                 // xxh3-128 of the whole file (photos); of its size, start, middle and end (videos)
+    int width = 0, height = 0;                        // as shown (orientation applied)
+    double duration = 0;                              // seconds, videos
+    int64_t taken = 0;                                // the time it was taken, local wall time as seconds since 1970
+    std::string taken_text;                           // "2024-12-01 16:20:34"
+    double lat = 0, lon = 0;
+    bool has_gps = false;
+    std::string make, model, lens, software;
+    uint64_t phash = 0, dhash = 0;
+    double sharpness = 0, brightness = 0, dark_frac = 0, bright_frac = 0;
+    uint32_t flags = 0;
+    std::string category;                             // screenshot, selfie, saved (no camera), photo, video (people, landscape, document later)
+    std::string thumb;                                // key of the thumbnail (the content hash)
+    std::string status = "ok", error;                 // ok | error
+};
+
+struct GroupRow { int64_t id; std::string kind; std::vector<int64_t> files; int64_t best; };
+
+class Library {
+  public:
+    // data: the folder of the database and the thumbnails (platform::data_dir() unless given)
+    explicit Library(const std::string& data);
+    Db& db() { return *db_; }
+    const std::string& data() const { return data_; }
+    std::string thumb_path(const std::string& key) const;   // data/thumbs/ab/<key>.webp
+    std::string preview_path(const std::string& key) const; // data/previews/ab/<key>.webp
+
+    int64_t root_id(const std::string& root);               // added when new
+    std::vector<std::pair<int64_t, std::string>> roots();
+
+    // What the catalogue knows of the files under a root: path key -> (id, size, mtime, version, status)
+    struct Known { int64_t id, size, mtime; int version; std::string status; };
+    std::unordered_map<std::string, Known> known(int64_t root_id);
+
+    void save(const std::vector<FileInfo>& batch);          // one transaction
+    void touch_seen(const std::vector<int64_t>& ids, int64_t scan_ms);
+    int mark_missing(int64_t root_id, int64_t scan_ms);     // files of the root not seen by the scan that started at scan_ms
+
+    // duplicates and suggestions over the whole catalogue (classify.cpp); returns the number of groups
+    int regroup();
+
+    // settings kept in the database (trash folder, web token)
+    std::string setting(const std::string& key, const std::string& fallback = "");
+    void set_setting(const std::string& key, const std::string& value);
+
+    // queries (the command line and the web page): a filter as JSON {category, flag, group, suggest, status, q, from, to,
+    // kind, sort, limit, offset}; returns {total, files:[...]}
+    json::Value query(const json::Value& filter);
+    json::Value file(int64_t id);
+    json::Value groups(const std::string& kind, int limit, int offset);   // kind: exact | similar | "" both
+    json::Value stats();
+
+    // Moves files to the trash folder (keeping their path below their root), or back. Each result: {id, ok, path, error}.
+    json::Value trash(const std::vector<int64_t>& ids, bool dry_run);
+    json::Value restore(const std::vector<int64_t>& ids, bool dry_run);
+
+    std::mutex& lock() { return mu_; }                      // one writer at a time inside this process
+  private:
+    std::string setting_unlocked(const std::string& key, const std::string& fallback = "");
+    std::string data_;
+    std::unique_ptr<Db> db_;
+    std::mutex mu_;
+};
+
+json::Value flags_json(uint32_t flags);
+
+}  // namespace kp

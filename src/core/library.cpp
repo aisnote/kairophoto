@@ -1,0 +1,369 @@
+// library.cpp — the catalogue's database: schema, saving scan results, queries, the trash.
+#include "core/library.hpp"
+#include <algorithm>
+#include <map>
+#include <set>
+#include "platform/platform.hpp"
+
+namespace kp {
+using json::Value;
+
+static const char* kSchema = R"SQL(
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS roots(id INTEGER PRIMARY KEY, path TEXT NOT NULL, pkey TEXT NOT NULL UNIQUE, added_ms INTEGER);
+CREATE TABLE IF NOT EXISTS files(
+  id INTEGER PRIMARY KEY,
+  root_id INTEGER NOT NULL REFERENCES roots(id),
+  path TEXT NOT NULL, pkey TEXT NOT NULL UNIQUE, rel TEXT, ext TEXT, kind TEXT,
+  size INTEGER, mtime INTEGER, hash TEXT,
+  width INTEGER, height INTEGER, duration REAL,
+  taken INTEGER, taken_text TEXT, lat REAL, lon REAL,
+  make TEXT, model TEXT, lens TEXT, software TEXT,
+  phash INTEGER, dhash INTEGER, sharpness REAL, brightness REAL, dark_frac REAL, bright_frac REAL,
+  flags INTEGER DEFAULT 0, category TEXT, thumb TEXT,
+  group_id INTEGER, group_kind TEXT, best INTEGER DEFAULT 0, suggest INTEGER DEFAULT 0, reason TEXT,
+  status TEXT DEFAULT 'ok', error TEXT, version INTEGER, seen_ms INTEGER, scanned_ms INTEGER,
+  trash_path TEXT, trashed_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS files_root ON files(root_id);
+CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
+CREATE INDEX IF NOT EXISTS files_taken ON files(taken);
+CREATE INDEX IF NOT EXISTS files_group ON files(group_id);
+CREATE INDEX IF NOT EXISTS files_status ON files(status, category);
+CREATE INDEX IF NOT EXISTS files_status_taken ON files(status, taken DESC, id DESC);
+CREATE TABLE IF NOT EXISTS trash_log(id INTEGER PRIMARY KEY, file_id INTEGER, from_path TEXT, to_path TEXT, at_ms INTEGER, restored_ms INTEGER);
+)SQL";
+
+static std::string shard(const std::string& key) { return key.size() >= 2 ? key.substr(0, 2) : "00"; }
+
+Library::Library(const std::string& data) : data_(platform::absolute(data)) {
+    if (!platform::make_dirs(data_)) throw DbError("cannot make the data folder " + data_);
+    db_ = std::make_unique<Db>(data_ + "\\library.db");
+    db_->exec(kSchema);
+    if (setting("schema").empty()) set_setting("schema", "1");
+}
+
+std::string Library::thumb_path(const std::string& key) const { return data_ + "\\thumbs\\" + shard(key) + "\\" + key + ".webp"; }
+std::string Library::preview_path(const std::string& key) const { return data_ + "\\previews\\" + shard(key) + "\\" + key + ".webp"; }
+
+std::string Library::setting(const std::string& key, const std::string& fallback) { return setting_unlocked(key, fallback); }
+std::string Library::setting_unlocked(const std::string& key, const std::string& fallback) {
+    auto s = db_->prepare("SELECT value FROM meta WHERE key=?");
+    s.bind(1, key);
+    return s.step() ? s.text(0) : fallback;
+}
+void Library::set_setting(const std::string& key, const std::string& value) {
+    db_->prepare("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(1, key).bind(2, value).run();
+}
+
+int64_t Library::root_id(const std::string& root) {
+    const std::string path = platform::absolute(root), k = platform::key_of(path);
+    auto s = db_->prepare("SELECT id FROM roots WHERE pkey=?");
+    s.bind(1, k);
+    if (s.step()) return s.i64(0);
+    db_->prepare("INSERT INTO roots(path,pkey,added_ms) VALUES(?,?,?)").bind(1, path).bind(2, k).bind(3, platform::now_ms()).run();
+    return db_->last_id();
+}
+std::vector<std::pair<int64_t, std::string>> Library::roots() {
+    std::vector<std::pair<int64_t, std::string>> out;
+    auto s = db_->prepare("SELECT id, path FROM roots ORDER BY id");
+    while (s.step()) out.push_back({s.i64(0), s.text(1)});
+    return out;
+}
+
+std::unordered_map<std::string, Library::Known> Library::known(int64_t root_id) {
+    std::unordered_map<std::string, Known> m;
+    auto s = db_->prepare("SELECT pkey, id, size, mtime, version, status FROM files WHERE root_id=?");
+    s.bind(1, root_id);
+    while (s.step()) m[s.text(0)] = Known{s.i64(1), s.i64(2), s.i64(3), int(s.i64(4)), s.text(5)};
+    return m;
+}
+
+void Library::save(const std::vector<FileInfo>& batch) {
+    if (batch.empty()) return;
+    std::lock_guard<std::mutex> l(mu_);
+    Transaction t(*db_);
+    auto s = db_->prepare(R"SQL(
+INSERT INTO files(root_id,path,pkey,rel,ext,kind,size,mtime,hash,width,height,duration,taken,taken_text,lat,lon,make,model,lens,software,
+                  phash,dhash,sharpness,brightness,dark_frac,bright_frac,flags,category,thumb,status,error,version,seen_ms,scanned_ms)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, rel=excluded.rel, ext=excluded.ext, kind=excluded.kind,
+  size=excluded.size, mtime=excluded.mtime, hash=excluded.hash, width=excluded.width, height=excluded.height, duration=excluded.duration,
+  taken=excluded.taken, taken_text=excluded.taken_text, lat=excluded.lat, lon=excluded.lon, make=excluded.make, model=excluded.model,
+  lens=excluded.lens, software=excluded.software, phash=excluded.phash, dhash=excluded.dhash, sharpness=excluded.sharpness,
+  brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
+  category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
+  seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL
+)SQL");
+    const int64_t now = platform::now_ms();
+    for (auto& f : batch) {
+        int i = 1;
+        s.bind(i++, f.root_id); s.bind(i++, f.path); s.bind(i++, platform::key_of(f.path)); s.bind(i++, f.rel); s.bind(i++, f.ext); s.bind(i++, f.kind);
+        s.bind(i++, int64_t(f.size)); s.bind(i++, f.mtime); s.bind(i++, f.hash); s.bind(i++, f.width); s.bind(i++, f.height); s.bind(i++, f.duration);
+        s.bind(i++, f.taken); s.bind(i++, f.taken_text);
+        if (f.has_gps) { s.bind(i++, f.lat); s.bind(i++, f.lon); } else { s.bind_null(i++); s.bind_null(i++); }
+        s.bind(i++, f.make); s.bind(i++, f.model); s.bind(i++, f.lens); s.bind(i++, f.software);
+        s.bind(i++, int64_t(f.phash)); s.bind(i++, int64_t(f.dhash)); s.bind(i++, f.sharpness); s.bind(i++, f.brightness); s.bind(i++, f.dark_frac); s.bind(i++, f.bright_frac);
+        s.bind(i++, int64_t(f.flags)); s.bind(i++, f.category); s.bind(i++, f.thumb); s.bind(i++, f.status); s.bind(i++, f.error);
+        s.bind(i++, kAnalysisVersion); s.bind(i++, now); s.bind(i++, now);
+        s.run();
+    }
+    t.commit();
+}
+
+void Library::touch_seen(const std::vector<int64_t>& ids, int64_t scan_ms) {
+    if (ids.empty()) return;
+    std::lock_guard<std::mutex> l(mu_);
+    Transaction t(*db_);
+    // a file that was missing and is back is ok again (unless it is in the trash)
+    auto s = db_->prepare("UPDATE files SET seen_ms=?, status=CASE WHEN status='missing' THEN 'ok' ELSE status END WHERE id=?");
+    for (auto id : ids) { s.bind(1, scan_ms).bind(2, id); s.run(); }
+    t.commit();
+}
+
+int Library::mark_missing(int64_t root_id, int64_t scan_ms) {
+    std::lock_guard<std::mutex> l(mu_);
+    auto s = db_->prepare("UPDATE files SET status='missing' WHERE root_id=? AND status IN ('ok','error') AND (seen_ms IS NULL OR seen_ms<?)");
+    s.bind(1, root_id).bind(2, scan_ms).run();
+    return db_->changes();
+}
+
+json::Value flags_json(uint32_t flags) {
+    Value a = Value::array();
+    for (auto& f : kFlagNames) if (flags & f.bit) a.push(f.name);
+    return a;
+}
+
+static const char* kColumns = "id,path,rel,kind,ext,size,width,height,duration,taken_text,lat,lon,make,model,lens,flags,category,group_id,group_kind,"
+                              "best,suggest,reason,sharpness,brightness,status,error,trash_path,thumb,hash,mtime,software";
+static Value row_json(Stmt& s) {
+    Value o = Value::object();
+    int c = 0;
+    o.set("id", s.i64(c++)); o.set("path", s.text(c++)); o.set("rel", s.text(c++)); o.set("kind", s.text(c++)); o.set("ext", s.text(c++));
+    o.set("size", s.i64(c++)); o.set("width", s.i64(c++)); o.set("height", s.i64(c++));
+    const double dur = s.f64(c++); if (dur > 0) o.set("duration", dur);
+    o.set("taken", s.text(c++));
+    if (!s.null(c)) { o.set("lat", s.f64(c)); o.set("lon", s.f64(c + 1)); }
+    c += 2;
+    for (const char* k : {"make", "model", "lens"}) { std::string v = s.text(c++); if (!v.empty()) o.set(k, v); }
+    o.set("flags", flags_json(uint32_t(s.i64(c++))));
+    o.set("category", s.text(c++));
+    if (!s.null(c)) { o.set("group", s.i64(c)); o.set("group_kind", s.text(c + 1)); o.set("best", s.i64(c + 2) != 0); }
+    c += 3;
+    o.set("suggest_delete", s.i64(c++) != 0);
+    { std::string r = s.text(c++); if (!r.empty()) o.set("reason", r); }
+    o.set("sharpness", s.f64(c++)); o.set("brightness", s.f64(c++));
+    o.set("status", s.text(c++));
+    { std::string e = s.text(c++); if (!e.empty()) o.set("error", e); }
+    { std::string t = s.text(c++); if (!t.empty()) o.set("trash_path", t); }
+    o.set("thumb", s.text(c++)); o.set("hash", s.text(c++)); o.set("mtime", s.i64(c++));
+    { std::string v = s.text(c++); if (!v.empty()) o.set("software", v); }
+    return o;
+}
+
+Value Library::query(const Value& f) {
+    std::string where = " WHERE 1=1";
+    std::vector<std::pair<int, std::string>> binds;          // 0: text, 1: integer (as text)
+    const std::string status = f["status"].str("ok");
+    if (status != "all") { where += " AND status=?"; binds.push_back({0, status}); }
+    if (f.has("category")) { where += " AND category=?"; binds.push_back({0, f["category"].str()}); }
+    if (f.has("kind")) { where += " AND kind=?"; binds.push_back({0, f["kind"].str()}); }
+    if (f.has("flag")) {
+        uint32_t bit = 0;
+        for (auto& n : kFlagNames) if (f["flag"].str() == n.name) bit = n.bit;
+        where += " AND (flags & ?)<>0";
+        binds.push_back({1, std::to_string(bit)});
+    }
+    if (f["grouped"].boolean()) where += " AND group_id IS NOT NULL";
+    if (f.has("group")) { where += " AND group_id=?"; binds.push_back({1, std::to_string(f["group"].integer())}); }
+    if (f["suggest"].boolean()) where += " AND suggest=1";
+    if (f.has("q")) { where += " AND (path LIKE ? OR model LIKE ? OR lens LIKE ?)"; for (int i = 0; i < 3; i++) binds.push_back({0, "%" + f["q"].str() + "%"}); }
+    if (f.has("from")) { where += " AND taken_text>=?"; binds.push_back({0, f["from"].str()}); }
+    if (f.has("to")) { where += " AND taken_text<?"; binds.push_back({0, f["to"].str()}); }
+    if (f.has("ids")) {
+        where += " AND id IN (";
+        for (size_t i = 0; i < f["ids"].size(); i++) { where += i ? ",?" : "?"; binds.push_back({1, std::to_string(f["ids"][i].integer())}); }
+        where += ")";
+    }
+    const std::string sort = f["sort"].str("taken");
+    const std::string order = sort == "size" ? " ORDER BY size DESC" : sort == "path" ? " ORDER BY path" : sort == "group" ? " ORDER BY group_id, best DESC, taken"
+                                                                                                                          : " ORDER BY taken DESC, id DESC";
+    const int64_t limit = std::clamp<int64_t>(f["limit"].integer(200), 1, 5000), offset = std::max<int64_t>(0, f["offset"].integer(0));
+    auto bind_all = [&](Stmt& s) { int i = 1; for (auto& b : binds) { if (b.first) s.bind(i++, int64_t(std::stoll(b.second))); else s.bind(i++, b.second); } };
+    std::lock_guard<std::mutex> l(mu_);
+    auto c = db_->prepare(("SELECT COUNT(*), COALESCE(SUM(size),0) FROM files" + where).c_str());
+    bind_all(c);
+    c.step();
+    Value out = Value::object({{"total", c.i64(0)}, {"bytes", c.i64(1)}, {"offset", offset}});
+    auto s = db_->prepare((std::string("SELECT ") + kColumns + " FROM files" + where + order + " LIMIT ? OFFSET ?").c_str());
+    bind_all(s);
+    s.bind(int(binds.size()) + 1, limit).bind(int(binds.size()) + 2, offset);
+    Value files = Value::array();
+    while (s.step()) files.push(row_json(s));
+    out.set("files", files);
+    return out;
+}
+
+Value Library::file(int64_t id) {
+    std::lock_guard<std::mutex> l(mu_);
+    auto s = db_->prepare((std::string("SELECT ") + kColumns + " FROM files WHERE id=?").c_str());
+    s.bind(1, id);
+    if (!s.step()) return Value();
+    Value o = row_json(s);
+    if (o.has("group")) {
+        auto g = db_->prepare("SELECT id FROM files WHERE group_id=? AND status='ok' ORDER BY best DESC, taken");
+        g.bind(1, o["group"].integer());
+        Value m = Value::array();
+        while (g.step()) m.push(g.i64(0));
+        o.set("group_files", m);
+    }
+    return o;
+}
+
+Value Library::groups(const std::string& kind, int limit, int offset) {
+    std::lock_guard<std::mutex> l(mu_);
+    std::string where = " WHERE group_id IS NOT NULL AND status='ok'" + std::string(kind.empty() ? "" : " AND group_kind=?");
+    auto c = db_->prepare(("SELECT COUNT(DISTINCT group_id), COALESCE(SUM(CASE WHEN suggest=1 THEN size ELSE 0 END),0) FROM files" + where).c_str());
+    if (!kind.empty()) c.bind(1, kind);
+    c.step();
+    Value out = Value::object({{"groups", c.i64(0)}, {"bytes_to_free", c.i64(1)}});
+    auto s = db_->prepare(("SELECT group_id, MAX(group_kind), COUNT(*), MIN(taken) FROM files" + where +
+                           " GROUP BY group_id ORDER BY MIN(taken) DESC LIMIT ? OFFSET ?").c_str());
+    int i = 1;
+    if (!kind.empty()) s.bind(i++, kind);
+    s.bind(i++, int64_t(limit)); s.bind(i++, int64_t(offset));
+    Value list = Value::array();
+    auto m = db_->prepare("SELECT id, best FROM files WHERE group_id=? AND status='ok' ORDER BY best DESC, taken, id");
+    while (s.step()) {
+        Value g = Value::object({{"group", s.i64(0)}, {"kind", s.text(1)}, {"count", s.i64(2)}});
+        Value ids = Value::array();
+        m.bind(1, s.i64(0));
+        while (m.step()) { ids.push(m.i64(0)); if (m.i64(1)) g.set("best", m.i64(0)); }
+        m.reset();
+        g.set("files", ids);
+        list.push(g);
+    }
+    out.set("list", list);
+    return out;
+}
+
+Value Library::stats() {
+    // one pass over the table, summed here: a dozen COUNT queries took 2.4 s on 100 000 files
+    std::lock_guard<std::mutex> l(mu_);
+    struct CB { int64_t count = 0, bytes = 0; void add(int64_t s) { count++; bytes += s; } Value json() const { return Value::object({{"count", count}, {"bytes", bytes}}); } };
+    CB all, photos, videos, suggest, grouped, errors, missing, trashed;
+    std::map<std::string, int64_t> cats, months;
+    std::map<std::string, std::set<int64_t>> groups;
+    int64_t flag_counts[32] = {0};
+    auto s = db_->prepare("SELECT status, kind, category, flags, suggest, group_id, group_kind, size, substr(taken_text,1,7) FROM files");
+    while (s.step()) {
+        const std::string st = s.text(0);
+        const int64_t size = s.i64(7);
+        if (st == "error") { errors.add(size); continue; }
+        if (st == "missing") { missing.add(size); continue; }
+        if (st == "trashed") { trashed.add(size); continue; }
+        if (st != "ok") continue;
+        all.add(size);
+        (s.text(1) == "video" ? videos : photos).add(size);
+        cats[s.text(2)]++;
+        const uint32_t fl = uint32_t(s.i64(3));
+        for (int b = 0; b < 32; b++) if (fl & (1u << b)) flag_counts[b]++;
+        if (s.i64(4)) suggest.add(size);
+        if (!s.null(5)) { grouped.add(size); groups[s.text(6)].insert(s.i64(5)); }
+        const std::string m = s.text(8);
+        if (!m.empty()) months[m]++;
+    }
+    Value o = Value::object();
+    o.set("all", all.json()); o.set("photos", photos.json()); o.set("videos", videos.json()); o.set("suggest_delete", suggest.json());
+    o.set("in_groups", grouped.json()); o.set("errors", errors.json()); o.set("missing", missing.json()); o.set("trashed", trashed.json());
+    Value cat = Value::object();
+    for (auto& c : cats) cat.set(c.first, c.second);
+    o.set("categories", cat);
+    Value fl = Value::object();
+    for (auto& f : kFlagNames) for (int b = 0; b < 32; b++) if (f.bit == (1u << b) && flag_counts[b]) fl.set(f.name, flag_counts[b]);
+    o.set("flags", fl);
+    Value gr = Value::object();
+    for (auto& g : groups) gr.set(g.first, int64_t(g.second.size()));
+    o.set("groups", gr);
+    Value ms = Value::array();
+    for (auto it = months.rbegin(); it != months.rend(); ++it) ms.push(Value::object({{"month", it->first}, {"count", it->second}}));
+    o.set("months", ms);
+    o.set("trash_dir", setting_unlocked("trash_dir"));
+    Value rs = Value::array();
+    auto r = db_->prepare("SELECT path FROM roots ORDER BY id");
+    while (r.step()) rs.push(r.text(0));
+    o.set("roots", rs);
+    return o;
+}
+
+// trash_dir/<root folder name>/<path below the root>; " (2)", " (3)" ... before the extension when that is taken
+static std::string trash_target(const std::string& trash_dir, const std::string& root, const std::string& rel) {
+    std::string name = root.substr(root.find_last_of("\\/") + 1);
+    if (name.empty() || name.back() == ':') name = std::string(1, root[0]) + "-drive";
+    std::string base = trash_dir + "\\" + name + "\\" + rel;
+    if (!platform::exists(base)) return base;
+    const size_t dot = base.find_last_of('.'), slash = base.find_last_of("\\/");
+    const std::string stem = dot != std::string::npos && dot > slash ? base.substr(0, dot) : base, ext = stem.size() < base.size() ? base.substr(stem.size()) : "";
+    for (int n = 2;; n++) { std::string t = stem + " (" + std::to_string(n) + ")" + ext; if (!platform::exists(t)) return t; }
+}
+
+Value Library::trash(const std::vector<int64_t>& ids, bool dry_run) {
+    const std::string dir = setting("trash_dir");
+    if (dir.empty()) throw std::runtime_error("no trash folder is set: run `kairophoto config trash <folder>` first");
+    Value out = Value::array();
+    for (auto id : ids) {
+        std::string path, rel, root, status;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            auto s = db_->prepare("SELECT f.path, f.rel, r.path, f.status FROM files f JOIN roots r ON r.id=f.root_id WHERE f.id=?");
+            s.bind(1, id);
+            if (!s.step()) { out.push(Value::object({{"id", id}, {"ok", false}, {"error", "no such file in the catalogue"}})); continue; }
+            path = s.text(0); rel = s.text(1); root = s.text(2); status = s.text(3);
+        }
+        if (status == "trashed") { out.push(Value::object({{"id", id}, {"ok", false}, {"error", "already in the trash"}})); continue; }
+        const std::string to = trash_target(dir, root, rel);
+        Value r = Value::object({{"id", id}, {"path", path}, {"to", to}});
+        if (dry_run) { r.set("ok", true); out.push(r); continue; }
+        std::string err;
+        if (!platform::move_file(path, to, err)) { r.set("ok", false); r.set("error", err); out.push(r); continue; }
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            const int64_t now = platform::now_ms();
+            db_->prepare("UPDATE files SET status='trashed', trash_path=?, trashed_ms=? WHERE id=?").bind(1, to).bind(2, now).bind(3, id).run();
+            db_->prepare("INSERT INTO trash_log(file_id,from_path,to_path,at_ms) VALUES(?,?,?,?)").bind(1, id).bind(2, path).bind(3, to).bind(4, now).run();
+        }
+        r.set("ok", true);
+        out.push(r);
+    }
+    if (!dry_run) regroup();
+    return out;
+}
+
+Value Library::restore(const std::vector<int64_t>& ids, bool dry_run) {
+    Value out = Value::array();
+    for (auto id : ids) {
+        std::string path, from;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            auto s = db_->prepare("SELECT path, trash_path FROM files WHERE id=? AND status='trashed'");
+            s.bind(1, id);
+            if (!s.step()) { out.push(Value::object({{"id", id}, {"ok", false}, {"error", "not in the trash"}})); continue; }
+            path = s.text(0); from = s.text(1);
+        }
+        Value r = Value::object({{"id", id}, {"path", path}, {"from", from}});
+        if (dry_run) { r.set("ok", !platform::exists(path)); if (platform::exists(path)) r.set("error", "a file is at its place again"); out.push(r); continue; }
+        std::string err;
+        if (!platform::move_file(from, path, err)) { r.set("ok", false); r.set("error", err); out.push(r); continue; }
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            db_->prepare("UPDATE files SET status='ok', trash_path=NULL, trashed_ms=NULL WHERE id=?").bind(1, id).run();
+            db_->prepare("UPDATE trash_log SET restored_ms=? WHERE file_id=? AND restored_ms IS NULL").bind(1, platform::now_ms()).bind(2, id).run();
+        }
+        r.set("ok", true);
+        out.push(r);
+    }
+    if (!dry_run) regroup();
+    return out;
+}
+
+}  // namespace kp
