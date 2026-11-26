@@ -104,6 +104,26 @@ static int bench(int n) {
         t = Clk::now(); q = lib.query(json::Value::object({{"suggest", true}, {"limit", int64_t(300)}})); std::printf("query, suggested   %8.0f ms (total %lld)\n", ms(t), (long long)q["total"].integer());
         t = Clk::now(); q = lib.query(json::Value::object({{"q", "IMG_9999"}, {"limit", int64_t(300)}})); std::printf("query, text        %8.0f ms\n", ms(t));
         t = Clk::now(); auto gr = lib.groups("similar", 40, 0); std::printf("groups, first page %8.0f ms (%lld groups)\n", ms(t), (long long)gr["groups"].integer());
+        // faces: a third of the files with one, of n/30 people (a person's faces about 0.65 from their mean, as measured)
+        {
+            const int people = std::max(1, n / 30);
+            std::normal_distribution<float> g(0.f, 1.f);
+            auto unit = [](std::vector<float> v) { double s = 0; for (float x : v) s += double(x) * x; for (auto& x : v) x = float(x / std::sqrt(s)); return v; };
+            std::vector<std::vector<float>> centre(static_cast<size_t>(people));
+            for (auto& c : centre) { c.resize(256); for (auto& x : c) x = g(rng); c = unit(c); }
+            std::vector<FaceSave> fs;
+            for (int i = 1; i <= n; i += 3) {
+                std::vector<float> v(256);
+                const auto& c = centre[rng() % size_t(people)];
+                for (size_t k = 0; k < 256; k++) v[k] = c[k] * 1.15f + g(rng) / 16.f;
+                fs.push_back(FaceSave{i, {FaceRow{0.4f, 0.3f, 0.2f, 0.25f, 0.9f, pack(unit(v)), ""}}});
+            }
+            t = Clk::now(); lib.save_faces(fs); std::printf("save %zu faces    %8.0f ms\n", fs.size(), ms(t));
+            t = Clk::now(); int p = lib.cluster_faces(); std::printf("cluster faces      %8.0f ms (%d persons of %d)\n", ms(t), p, people);
+            t = Clk::now(); p = lib.cluster_faces(); std::printf("cluster again      %8.0f ms (nothing new)\n", ms(t));
+            t = Clk::now(); auto ps = lib.persons(2, false); std::printf("persons            %8.0f ms\n", ms(t));
+            t = Clk::now(); st = lib.stats(); std::printf("stats with faces   %8.0f ms\n", ms(t));
+        }
     }
     std::error_code ec;
     fs::remove_all(dir, ec);

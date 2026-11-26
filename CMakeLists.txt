@@ -35,7 +35,7 @@ else()
 endif()
 
 add_library(kpcore STATIC
-  src/core/library.cpp src/core/groups.cpp src/core/events.cpp src/core/places.cpp src/core/image.cpp src/core/features.cpp src/core/analyze.cpp src/core/scan.cpp
+  src/core/library.cpp src/core/groups.cpp src/core/events.cpp src/core/places.cpp src/core/faces.cpp src/core/image.cpp src/core/features.cpp src/core/analyze.cpp src/core/scan.cpp
   src/core/ai_pass.cpp src/ai/vision.cpp ${KP_NET}
   src/platform/win/platform.cpp third_party/TinyEXIF.cpp)
 target_include_directories(kpcore PUBLIC src third_party)

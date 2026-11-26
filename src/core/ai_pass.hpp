@@ -15,7 +15,7 @@ struct AiOptions {
     std::string device;                  // "" : the catalogue's setting, else "CPU"
     std::atomic<bool>* stop = nullptr;
 };
-struct AiProgress { int64_t todo = 0, done = 0, errors = 0; double seconds = 0; };
+struct AiProgress { int64_t todo = 0, done = 0, errors = 0; double seconds = 0; bool faces = false; };   // faces: the second stage
 struct AiReport {
     bool available = false;              // OpenVINO in this build and the models found
     std::string why_not, models, device, runtime;
@@ -23,6 +23,10 @@ struct AiReport {
     double seconds = 0, load_seconds = 0;
     bool stopped = false;
     int groups = 0;
+    // who is in the photos: the faces described, and the persons (in two pictures or more) after sorting them
+    bool faces_available = false;
+    int64_t face_photos = 0, faces = 0, persons = 0;
+    double face_seconds = 0;
 };
 
 AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(const AiProgress&)>& progress);

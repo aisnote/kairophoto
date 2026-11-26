@@ -16,7 +16,7 @@ class Places;
 // Raised when the analysis changes: files analysed by an older version are analysed again by the next scan.
 constexpr int kAnalysisVersion = 3;
 // Raised when the AI analysis changes (models, labels): files are looked at again by the next `ai` pass.
-constexpr int kAiVersion = 2;
+constexpr int kAiVersion = 3;
 
 enum Flag : uint32_t {
     kScreenshot = 1u << 0,
@@ -80,6 +80,15 @@ struct AiInfo {
 };
 struct AiTodo { int64_t id; std::string thumb, kind; uint32_t flags; };
 
+// Raised when finding or describing faces changes: their faces are found again by the next `ai` pass.
+constexpr int kFaceVersion = 1;
+struct FaceTodo { int64_t id; std::string path, ext, thumb; };
+struct FaceRow { float x, y, w, h, conf; std::string emb, crop; };    // the box in parts of the picture; emb packed (pack())
+struct FaceSave { int64_t file_id; std::vector<FaceRow> faces; };
+// a float vector as 4 bytes of scale and one signed byte a number (CLIP and face descriptions)
+std::string pack(const std::vector<float>& v);
+std::vector<float> unpack(const std::string& packed);
+
 struct GroupRow { int64_t id; std::string kind; std::vector<int64_t> files; int64_t best; };
 
 class Library {
@@ -123,6 +132,22 @@ class Library {
     // events: pictures taken close together in time (and place), newest first; those of at least min_count files
     json::Value events(int limit, int offset, int min_count);
     json::Value places(int limit);                          // the places of the pictures, most pictures first
+
+    // faces and people (faces.cpp)
+    std::string face_path(const std::string& key) const;    // data/faces/ab/<key>.webp: the aligned face, 128 x 128
+    std::vector<FaceTodo> face_todo();                      // photos with faces whose faces were not described yet
+    void save_faces(const std::vector<FaceSave>& batch);
+    // each face not yet given to a person goes to the person it looks most like, or starts a new one; persons that look
+    // alike are merged (never two named ones). Returns the persons in at least two pictures.
+    int cluster_faces();
+    // persons in at least min_files pictures (named ones always), most pictures first: {persons, list[{person, name,
+    // files, faces, cover, hidden}]}
+    json::Value persons(int min_files, bool with_hidden);
+    void name_person(int64_t id, const std::string& name);
+    void hide_person(int64_t id, bool hidden);
+    void merge_persons(int64_t from, int64_t into);
+    void remove_face(int64_t face_id);                      // "not this person": the face belongs to nobody from now on
+    std::string face_crop(int64_t face_id);                 // the key of its picture, "" when there is none
     json::Value stats();
 
     // Moves files to the trash folder (keeping their path below their root), or back. Each result: {id, ok, path, error}.

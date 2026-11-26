@@ -44,12 +44,28 @@ struct Faces {
 };
 
 // face-detection-retail-0004 (Open Model Zoo): faces of 30 px and more at 300 x 300
+struct FaceBox { float x0, y0, x1, y1, conf; };          // in parts of the picture's width and height
+
 class FaceDetector {
   public:
     FaceDetector(const std::string& xml, const std::string& device, const std::string& cache);
     Faces detect(const Image& img, float min_confidence = 0.6f);
+    std::vector<FaceBox> boxes(const Image& img, float min_confidence);
   private:
     std::unique_ptr<Net> net_;
+};
+
+// Who a face is: landmarks-regression-retail-0009 finds the eyes, nose and mouth corners, the face is turned and scaled
+// so that they sit where they should, and face-reidentification-retail-0095 (Open Model Zoo) gives a 256-number
+// description; two faces of one person have descriptions close together (cosine similarity).
+class FaceEmbedder {
+  public:
+    FaceEmbedder(const std::string& face_dir, const std::string& device, const std::string& cache);
+    static constexpr int kDim = 256, kSize = 128;
+    // false when the face is no good for telling who it is (turned away, too small); `aligned`: the 128 x 128 face
+    bool embed(const Image& img, const FaceBox& box, std::vector<float>& out, Image* aligned, std::string* why = nullptr);
+  private:
+    std::unique_ptr<Net> landmarks_, reid_;
 };
 
 // Where the models are: $KAIROPHOTO_MODELS, a models folder next to the program, or in the catalogue's folder. "" if none.

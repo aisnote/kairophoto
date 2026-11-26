@@ -77,15 +77,23 @@ Value ai_json(const AiReport& r) {
     Value v = Value::object({{"available", r.available}, {"todo", r.todo}, {"done", r.done}, {"errors", r.errors}, {"seconds", r.seconds},
                              {"load_seconds", r.load_seconds}, {"stopped", r.stopped}, {"device", r.device}, {"models", r.models}, {"runtime", r.runtime}});
     if (!r.why_not.empty()) v.set("why_not", r.why_not);
+    if (r.faces_available) v.set("people", Value::object({{"photos", r.face_photos}, {"faces", r.faces}, {"persons", r.persons}, {"seconds", r.face_seconds}}));
     return v;
 }
 std::string ai_text(const AiReport& r) {
     char b[300];
     if (!r.available) { snprintf(b, sizeof b, "AI: not used (%s)\n", r.why_not.c_str()); return b; }
-    if (!r.todo) return "AI: nothing new to look at\n";
+    std::string people;
+    if (r.face_photos) {
+        char p[160];
+        snprintf(p, sizeof p, "faces: %lld in %lld photos (%.1f s); %lld persons in two pictures or more\n", (long long)r.faces, (long long)r.face_photos,
+                 r.face_seconds, (long long)r.persons);
+        people = p;
+    }
+    if (!r.todo) return "AI: nothing new to look at\n" + people;
     snprintf(b, sizeof b, "AI (%s): %lld of %lld looked at in %.1f s (%.1f a second), %lld errors%s\n", r.device.c_str(), (long long)r.done, (long long)r.todo, r.seconds,
              r.seconds > 0 ? r.done / r.seconds : 0.0, (long long)r.errors, r.stopped ? "; stopped, run `kairophoto ai` to go on" : "");
-    return b;
+    return b + people;
 }
 
 // ---------------------------------------------------------------------------------------------------------- commands
@@ -126,9 +134,9 @@ int cmd_scan(int argc, char** argv) {
         ao.threads = o.threads;
         ao.stop = &g_stop;
         AiReport ar = ai_pass(lib, ao, [&](const AiProgress& p) {
-            if (!quiet) std::fprintf(stderr, "\rlooking (AI): %lld / %lld (%.1f a second)   ", (long long)p.done, (long long)p.todo, p.seconds > 0 ? p.done / p.seconds : 0.0);
+            if (!quiet) std::fprintf(stderr, "\r%s: %lld / %lld (%.1f a second)   ", p.faces ? "faces (AI)  " : "looking (AI)", (long long)p.done, (long long)p.todo, p.seconds > 0 ? p.done / p.seconds : 0.0);
         });
-        if (!quiet && ar.todo) std::fprintf(stderr, "\n");
+        if (!quiet && (ar.todo || ar.face_photos)) std::fprintf(stderr, "\n");
         v.set("ai", ai_json(ar));
         text += ai_text(ar);
         if (ar.stopped) v.set("ok", false);
@@ -147,9 +155,9 @@ int cmd_ai(int argc, char** argv) {
     platform::on_interrupt([] { g_stop = true; std::fprintf(stderr, "\nstopping: what is done is kept; run it again to go on\n"); });
     const bool quiet = a.has("quiet");
     AiReport r = ai_pass(lib, ao, [&](const AiProgress& p) {
-        if (!quiet) std::fprintf(stderr, "\rlooking (AI): %lld / %lld (%.1f a second), %lld errors   ", (long long)p.done, (long long)p.todo, p.seconds > 0 ? p.done / p.seconds : 0.0, (long long)p.errors);
+        if (!quiet) std::fprintf(stderr, "\r%s: %lld / %lld (%.1f a second)   ", p.faces ? "faces" : "looking (AI)", (long long)p.done, (long long)p.todo, p.seconds > 0 ? p.done / p.seconds : 0.0);
     });
-    if (!quiet && r.todo) std::fprintf(stderr, "\n");
+    if (!quiet && (r.todo || r.face_photos)) std::fprintf(stderr, "\n");
     if (!r.available) throw std::runtime_error("no AI: " + r.why_not);
     emit(ai_json(r), ai_text(r));
     return r.stopped ? 1 : 0;
@@ -207,12 +215,12 @@ int cmd_status(int argc, char** argv) {
 }
 
 int cmd_query(int argc, char** argv) {
-    Args a = parse(argc, argv, {"category", "kind", "flag", "group", "event", "place", "country", "q", "from", "to", "sort", "limit", "offset", "status"},
+    Args a = parse(argc, argv, {"category", "kind", "flag", "group", "event", "person", "place", "country", "q", "from", "to", "sort", "limit", "offset", "status"},
                    {"suggest", "grouped"});
     Library lib = open_library(a);
     Value f = Value::object();
     for (const char* k : {"category", "kind", "flag", "place", "country", "q", "from", "to", "sort", "status"}) if (a.has(k)) f.set(k, a.get(k));
-    for (const char* k : {"group", "event", "limit", "offset"}) if (a.has(k)) f.set(k, a.num(k, 0));
+    for (const char* k : {"group", "event", "person", "limit", "offset"}) if (a.has(k)) f.set(k, a.num(k, 0));
     if (a.has("suggest")) f.set("suggest", true);
     if (a.has("grouped")) f.set("grouped", true);
     Value r = lib.query(f);
@@ -278,6 +286,42 @@ int cmd_places(int argc, char** argv) {
     t += std::to_string(p["with_gps"].integer()) + " files with a GPS position";
     if (p["unnamed"].integer()) t += ", " + std::to_string(p["unnamed"].integer()) + " not named yet (no models\\places.tsv)";
     emit(p, t + "\n");
+    return 0;
+}
+
+// people                     the persons in two pictures or more
+// people name <id> <name>    people merge <id> <into-id>    people hide|show <id>    people not <face-id>
+int cmd_people(int argc, char** argv) {
+    Args a = parse(argc, argv, {"min"}, {"hidden"});
+    Library lib = open_library(a);
+    if (!a.pos.empty()) {
+        const std::string what = a.pos[0];
+        auto id = [&](size_t i) {
+            if (a.pos.size() <= i) throw Usage("kairophoto people " + what + " needs an id");
+            return ids_from({a.pos[i]}, 0)[0];
+        };
+        Value r = Value::object({{"ok", true}});
+        if (what == "name") {
+            std::string name;
+            for (size_t i = 2; i < a.pos.size(); i++) name += (name.empty() ? "" : " ") + a.pos[i];
+            lib.name_person(id(1), name);
+        } else if (what == "merge") lib.merge_persons(id(1), id(2));
+        else if (what == "hide" || what == "show") lib.hide_person(id(1), what == "hide");
+        else if (what == "not") lib.remove_face(id(1));
+        else throw Usage("unknown: people " + what);
+        emit(r, "done\n");
+        return 0;
+    }
+    Value p = lib.persons(int(a.num("min", 2)), a.has("hidden"));
+    std::string t;
+    for (auto& x : p["list"].items()) {
+        char line[96];
+        snprintf(line, sizeof line, "%8lld  %5lld pictures  ", (long long)x["person"].integer(), (long long)x["files"].integer());
+        t += line + (x.has("name") ? x["name"].str() : std::string("(no name)")) + (x["hidden"].boolean() ? "  [hidden]" : "") + "\n";
+    }
+    t += std::to_string(p["persons"].integer()) + " persons, " + std::to_string(p["faces"].integer()) +
+         " faces; kairophoto query --person ID lists one's pictures\n";
+    emit(p, t);
     return 0;
 }
 
@@ -421,10 +465,13 @@ const Command kCommands[] = {
     {"search", "find pictures by what they show, in Chinese or English", "kairophoto search <text> [--limit 30] [--category ...] [--kind photo|video] [--from DATE] [--to DATE] [--json]"},
     {"query", "list files", "kairophoto query [--category photo|video|screenshot|selfie|people|landscape|document|food|pet|saved] [--kind photo|video]\n"
                            "                 [--flag blurry|dark|overexposed|tiny|short_video|no_date|no_camera|people|landscape|document|food|pet]\n"
-                           "                 [--suggest] [--grouped] [--group ID] [--q TEXT] [--from 2024-01-01] [--to 2025-01-01]\n"
-                           "                 [--sort taken|size|path|group] [--status ok|trashed|missing|error|all] [--limit N] [--offset N] [--json]"},
+                           "                 [--suggest] [--grouped] [--group ID] [--event ID] [--person ID] [--place NAME] [--country US]"
+                           "                 [--q TEXT] [--from 2024-01-01] [--to 2025-01-01]\n"
+                           "                 [--sort taken|oldest|size|path|group] [--status ok|trashed|missing|error|all] [--limit N] [--offset N] [--json]"},
     {"dupes", "duplicate groups (exact copies, near duplicates) and the one to keep in each", "kairophoto dupes [--kind exact|similar] [--limit N] [--offset N] [--json]"},
     {"events", "events: pictures taken close together in time and place (an outing, a trip day)", "kairophoto events [--min 3] [--limit N] [--offset N] [--json]"},
+    {"people", "persons: the faces sorted by who they are (name, merge, hide them)",
+     "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
@@ -471,6 +518,7 @@ int main(int argc, char** argv) {
         if (n == "explain") return cmd_explain(argc, argv);
         if (n == "events") return cmd_events(argc, argv);
         if (n == "places") return cmd_places(argc, argv);
+        if (n == "people") return cmd_people(argc, argv);
         if (n == "trash") return cmd_trash(argc, argv, true);
         if (n == "restore") return cmd_trash(argc, argv, false);
         if (n == "config") return cmd_config(argc, argv);

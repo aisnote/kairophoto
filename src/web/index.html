@@ -63,6 +63,15 @@ main { padding:12px 16px 60px; }
 .ev img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; background:#20242b; }
 .ev .t { padding:6px 10px 8px; }
 .ev .t div:last-child { color:var(--dim); font-size:12px; }
+.persons { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:14px; }
+.pc { text-align:center; cursor:pointer; }
+.pc img { width:104px; height:104px; border-radius:50%; object-fit:cover; display:block; margin:0 auto 6px; background:#20242b; border:2px solid var(--line); }
+.pc:hover img { border-color:var(--acc); }
+.pc div:last-child { color:var(--dim); font-size:12px; }
+.facerow { display:flex; flex-wrap:wrap; gap:8px; }
+.facerow span { display:inline-flex; align-items:center; gap:4px; }
+.facerow img { width:36px; height:36px; border-radius:50%; }
+.facerow button { padding:0 6px; font-size:12px; }
 .places { display:flex; flex-wrap:wrap; gap:8px; }
 #crumb { display:none; margin-top:8px; color:var(--dim); }
 #crumb.show { display:flex; }
@@ -112,7 +121,8 @@ const VIEWS = [
   { key:"screenshot", label:"截图", f:{category:"screenshot"}, stat:s=>s.categories.screenshot },
   { key:"selfie", label:"自拍", f:{category:"selfie"}, stat:s=>s.categories.selfie },
   { key:"saved", label:"非相机图片", f:{category:"saved"}, stat:s=>s.categories.saved },
-  { key:"people", label:"人物", f:{flag:"people"}, stat:s=>s.flags.people },
+  { key:"persons", label:"人物", persons:true, stat:s=>s.persons, unit:"位" },
+  { key:"people", label:"含人物", f:{flag:"people"}, stat:s=>s.flags.people },
   { key:"landscape", label:"风景", f:{flag:"landscape"}, stat:s=>s.flags.landscape },
   { key:"document", label:"文档", f:{flag:"document"}, stat:s=>s.flags.document },
   { key:"food", label:"美食", f:{flag:"food"}, stat:s=>s.flags.food },
@@ -189,8 +199,10 @@ async function reload() {
   items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; window.scrollTo(0, 0);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
+  if (view.person) await personCrumb();
   $("crumb").classList.toggle("show", !!view.crumb);
-  $("crumb").innerHTML = view.crumb ? `<a href="#v=${view.back}" style="color:var(--acc)">‹ ${view.backLabel}</a>&nbsp;&nbsp;${esc(view.crumb)}` : "";
+  $("crumb").innerHTML = view.crumb ? `<a href="#v=${view.back}" style="color:var(--acc)">‹ ${view.backLabel}</a>&nbsp;&nbsp;${esc(view.crumb)}` +
+    (view.person ? `&nbsp;&nbsp;<button data-act="name">命名</button> <button data-act="merge">合并到…</button> <button data-act="hide">${view.info && view.info.hidden ? "取消隐藏" : "隐藏"}</button>` : "") : "";
   await more();
 }
 async function more() {
@@ -209,6 +221,13 @@ async function more() {
       }).join(""));
       done = groupsOffset >= r.events || !r.list.length;
       $("more").textContent = done ? (r.events ? `共 ${r.events} 个事件（同一时间段、同一地点拍的照片，至少 3 张）` : "还没有事件：需要带拍摄时间的照片") : "";
+    } else if (view.persons) {
+      const r = await api("/api/persons?min=2");
+      $("content").innerHTML = `<div class="persons">` + r.list.map(p =>
+        `<div class="pc" data-person="${p.person}"><img loading="lazy" src="/face/${p.cover}.webp" alt=""><div>${esc(p.name || "未命名")}</div><div>${p.files} 张</div></div>`).join("") + `</div>`;
+      done = true;
+      $("more").textContent = r.persons ? `${r.persons} 位（出现在两张以上照片里的）。点进去可以命名、合并、隐藏。` :
+        (r.faces ? "还没有出现在两张以上照片里的人" : "还没有人脸：AI 看过照片后才有（kairophoto ai）");
     } else if (view.places) {
       const r = await api("/api/places");
       $("content").innerHTML = `<div class="places">` + r.list.map(p =>
@@ -258,6 +277,8 @@ let lastClick = -1;
 $("content").addEventListener("click", e => {
   const ev = e.target.closest(".ev[data-ev]");
   if (ev) { location.hash = "event=" + ev.dataset.ev; return; }
+  const pc = e.target.closest("[data-person]");
+  if (pc) { location.hash = "person=" + pc.dataset.person; return; }
   const pl = e.target.closest("[data-place]");
   if (pl) { location.hash = "place=" + encodeURIComponent(pl.dataset.place); return; }
   const del = e.target.closest("button[data-del]");
@@ -277,6 +298,7 @@ function viewFromHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.has("q")) { $("q").value = h.get("q"); $("qmode").value = h.get("by") === "path" ? "path" : "text"; }   // #q=收据: a search, by description
   if (h.has("event")) return { key:"event", f:{ event:h.get("event"), sort:"oldest" }, crumb:"一个事件里的照片和视频（按拍摄先后）", back:"events", backLabel:"事件" };
+  if (h.has("person")) return { key:"person", f:{ person:h.get("person") }, person:+h.get("person"), crumb:"", back:"persons", backLabel:"人物" };
   if (h.has("place")) return { key:"place", f:{ place:h.get("place") }, crumb:"在 " + h.get("place") + " 拍的", back:"places", backLabel:"地点" };
   return VIEWS.find(v => v.key === h.get("v")) || VIEWS[0];
 }
@@ -311,6 +333,34 @@ async function doRestore(ids) {
   } catch (e) { toast("失败：" + e.message); }
 }
 
+// ------------------------------------------------------------------------------------------------ a person
+async function personCrumb() {
+  const r = await api("/api/persons?min=1&hidden=1").catch(() => ({ list:[] }));
+  const p = r.list.find(x => x.person === view.person) || { person:view.person };
+  view.info = p;
+  view.crumb = (p.name || "未命名的人") + (p.hidden ? "（已隐藏）" : "");
+}
+async function personDo(body, msg) {
+  try { await api("/api/person", body); toast(msg); await loadStats(); } catch (e) { toast("失败：" + e.message); }
+}
+$("crumb").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-act]"); if (!b || !view.person) return;
+  const p = view.info || {};
+  if (b.dataset.act === "name") {
+    const name = prompt("这个人叫什么？（留空去掉名字）", p.name || ""); if (name === null) return;
+    await personDo({ id:view.person, name:name.trim() }, "已命名"); await reload();
+  } else if (b.dataset.act === "merge") {
+    const r = await api("/api/persons?min=1");
+    const t = prompt("合并到哪个人？输入他的名字或编号（编号在网址 #person= 后面）"); if (!t) return;
+    const target = r.list.find(x => x.name === t.trim()) || r.list.find(x => x.person === +t);
+    if (!target || target.person === view.person) { toast("没有找到这个人"); return; }
+    await personDo({ id:view.person, into:target.person }, "已合并");
+    location.hash = "person=" + target.person;
+  } else if (b.dataset.act === "hide") {
+    await personDo({ id:view.person, hidden:!p.hidden }, p.hidden ? "已显示" : "已隐藏，在“人物”里不再出现"); await reload();
+  }
+});
+
 // the server writes its reasons in English (for scripts and agents); shown here in Chinese
 function reasonCN(r) {
   if (!r) return "";
@@ -343,6 +393,8 @@ async function open(i) {
   if (d.event) rows.push(["事件", `<a href="#event=${d.event}">同一事件的照片</a>`]);
   if (d.flags.length) rows.push(["标记", d.flags.map(k => FLAG_CN[k] || k).join("、")]);
   if (d.faces !== undefined) rows.push(["人脸", d.faces ? `${d.faces} 张（最大的占画面 ${(d.face_area * 100).toFixed(1)}%）` : "没有"]);
+  if (d.face_list) rows.push(["人物", `<div class="facerow">` + d.face_list.map(x => `<span><img src="/face/${x.face}.webp" alt="">` +
+    (x.person ? `<a href="#person=${x.person}">${esc(x.name || "人物 " + x.person)}</a> <button data-notface="${x.face}" title="不是这个人">✕</button>` : "（未归类）") + `</span>`).join("") + `</div>`]);
   if (d.labels) rows.push(["画面", Object.entries(d.labels).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(x => x[1] >= 0.05).map(([k, v]) => `${LABEL_CN[k] || k} ${(v * 100).toFixed(0)}%`).join("、")]);
   if (f.score !== undefined) rows.push(["相近度", f.score.toFixed(3)]);
   rows.push(["清晰度", d.sharpness.toFixed(0)], ["亮度", d.brightness.toFixed(0)]);
@@ -353,6 +405,9 @@ async function open(i) {
     (d.status === "trashed" ? `<button class="primary" id="vrestore">恢复</button>` : `<button class="danger" id="vtrash">移到回收站</button>`) +
     `<a href="/original/${d.id}?download=1"><button>下载原文件</button></a></p>`;
   if ($("vtrash")) $("vtrash").onclick = () => doTrash([d.id]);
+  $("side").querySelectorAll("button[data-notface]").forEach(b => b.onclick = async () => {
+    await personDo({ face:+b.dataset.notface }, "已从这个人里去掉这张脸"); open(cur);
+  });
   if ($("vrestore")) $("vrestore").onclick = () => doRestore([d.id]);
   for (const k of [i - 1, i + 1]) if (items[k]) new Image().src = `/preview/${items[k].id}.webp`;   // the neighbours, ahead
 }

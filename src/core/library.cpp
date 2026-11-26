@@ -36,6 +36,11 @@ CREATE INDEX IF NOT EXISTS files_status ON files(status, category);
 CREATE INDEX IF NOT EXISTS files_status_taken ON files(status, taken DESC, id DESC);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, start TEXT, end TEXT, count INTEGER, photos INTEGER, videos INTEGER,
   place TEXT, places TEXT, cover INTEGER);
+CREATE TABLE IF NOT EXISTS faces(id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, x REAL, y REAL, w REAL, h REAL, conf REAL, emb BLOB,
+  crop TEXT, person_id INTEGER, locked INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS faces_file ON faces(file_id);
+CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
+CREATE TABLE IF NOT EXISTS persons(id INTEGER PRIMARY KEY, name TEXT, hidden INTEGER DEFAULT 0, cover INTEGER, created_ms INTEGER);
 CREATE TABLE IF NOT EXISTS trash_log(id INTEGER PRIMARY KEY, file_id INTEGER, from_path TEXT, to_path TEXT, at_ms INTEGER, restored_ms INTEGER);
 )SQL";
 
@@ -58,6 +63,7 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "place_en", "TEXT");
     add_column("files", "country", "TEXT");               // ISO code
     add_column("files", "event_id", "INTEGER");
+    add_column("files", "face_version", "INTEGER");
     db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
     if (setting("schema").empty()) set_setting("schema", "1");
 }
@@ -131,7 +137,7 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
   brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
   category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
   seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL,
-  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL
+  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL, face_version=NULL
 )SQL");
     const int64_t now = platform::now_ms();
     for (auto& f : batch) {
@@ -317,6 +323,7 @@ Value Library::query(const Value& f) {
     }
     if (f.has("place")) { where += " AND (place LIKE ? OR place_en LIKE ?)"; for (int i = 0; i < 2; i++) binds.push_back({0, "%" + f["place"].str() + "%"}); }
     if (f.has("country")) { where += " AND country=?"; binds.push_back({0, f["country"].str()}); }
+    if (f.has("person")) { where += " AND id IN (SELECT file_id FROM faces WHERE person_id=?)"; binds.push_back({1, std::to_string(f["person"].integer())}); }
     if (f.has("event")) { where += " AND event_id=?"; binds.push_back({1, std::to_string(f["event"].integer())}); }
     if (f.has("from")) { where += " AND taken_text>=?"; binds.push_back({0, f["from"].str()}); }
     if (f.has("to")) { where += " AND taken_text<?"; binds.push_back({0, f["to"].str()}); }
@@ -350,6 +357,21 @@ Value Library::file(int64_t id) {
     s.bind(1, id);
     if (!s.step()) return Value();
     Value o = row_json(s);
+    {
+        auto fc = db_->prepare("SELECT f.id, f.person_id, p.name, f.x, f.y, f.w, f.h FROM faces f LEFT JOIN persons p ON p.id=f.person_id "
+                               "WHERE f.file_id=? ORDER BY f.x");
+        fc.bind(1, id);
+        Value list = Value::array();
+        while (fc.step()) {
+            Value box = Value::array();
+            for (int k = 3; k <= 6; k++) box.push(std::round(fc.f64(k) * 1000) / 1000);
+            Value x = Value::object({{"face", fc.i64(0)}, {"box", box}});
+            if (!fc.null(1) && fc.i64(1) > 0) x.set("person", fc.i64(1));
+            if (!fc.null(2)) x.set("name", fc.text(2));
+            list.push(x);
+        }
+        if (list.size()) o.set("face_list", list);
+    }
     if (o.has("group")) {
         auto g = db_->prepare("SELECT id FROM files WHERE group_id=? AND status='ok' ORDER BY best DESC, taken");
         g.bind(1, o["group"].integer());
@@ -435,6 +457,10 @@ Value Library::stats() {
         e.step();
         o.set("events", e.i64(0));
         o.set("places", int64_t(places.size()));
+        auto p = db_->prepare("SELECT COUNT(*) FROM (SELECT f.person_id FROM faces f JOIN files x ON x.id=f.file_id AND x.status='ok' "
+                              "JOIN persons p ON p.id=f.person_id AND p.hidden=0 GROUP BY f.person_id HAVING COUNT(DISTINCT f.file_id)>=2)");
+        p.step();
+        o.set("persons", p.i64(0));
     }
     o.set("trash_dir", setting_unlocked("trash_dir"));
     Value rs = Value::array();

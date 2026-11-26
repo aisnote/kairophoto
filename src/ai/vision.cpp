@@ -194,26 +194,112 @@ std::vector<float> Clip::text(const std::string& t) {
 // ---------------------------------------------------------------------------------------------------------- faces
 FaceDetector::FaceDetector(const std::string& xml, const std::string& device, const std::string& cache) : net_(std::make_unique<Net>(xml, device, cache)) {}
 
-Faces FaceDetector::detect(const Image& img, float min_conf) {
-    // 300 x 300, stretched; planes B, G, R; 0..255
-    const int S = 300;
-    const Image r = resize_exact(img, S, S);
-    std::vector<float> px(size_t(3) * S * S);
-    for (int y = 0; y < S; y++)
-        for (int x = 0; x < S; x++)
-            for (int c = 0; c < 3; c++) px[size_t(c) * S * S + size_t(y) * S + x] = r.rgb[(size_t(y) * S + x) * 3 + (2 - c)];
+// planes B, G, R of a picture already at the network's size; 0..255
+static std::vector<float> bgr_planes(const Image& r) {
+    const size_t n = size_t(r.w) * r.h;
+    std::vector<float> px(3 * n);
+    for (size_t i = 0; i < n; i++)
+        for (int c = 0; c < 3; c++) px[size_t(c) * n + i] = r.rgb[i * 3 + size_t(2 - c)];
+    return px;
+}
+
+std::vector<FaceBox> FaceDetector::boxes(const Image& img, float min_conf) {
+    const int S = 300;                                             // 300 x 300, stretched
+    const std::vector<float> px = bgr_planes(resize_exact(img, S, S));
     auto out = net_->run({Tensor{Tensor::F32, {1, 3, S, S}, px.data()}});
-    Faces f;
+    std::vector<FaceBox> r;
     const auto& d = out.at(0);                                     // 200 x [image, label, confidence, x0, y0, x1, y1]
     for (size_t i = 0; i + 7 <= d.size(); i += 7) {
         if (d[i] < 0) break;                                       // the list ends with -1
         if (d[i + 2] < min_conf) continue;
-        const double a = std::max(0.0, double(d[i + 5] - d[i + 3])) * std::max(0.0, double(d[i + 6] - d[i + 4]));
-        if (a <= 0) continue;
+        FaceBox b{std::clamp(d[i + 3], 0.f, 1.f), std::clamp(d[i + 4], 0.f, 1.f), std::clamp(d[i + 5], 0.f, 1.f), std::clamp(d[i + 6], 0.f, 1.f), d[i + 2]};
+        if (b.x1 > b.x0 && b.y1 > b.y0) r.push_back(b);
+    }
+    return r;
+}
+
+Faces FaceDetector::detect(const Image& img, float min_conf) {
+    Faces f;
+    for (auto& b : boxes(img, min_conf)) {
         f.count++;
-        f.largest = std::max(f.largest, a);
+        f.largest = std::max(f.largest, double(b.x1 - b.x0) * (b.y1 - b.y0));
     }
     return f;
+}
+
+FaceEmbedder::FaceEmbedder(const std::string& dir, const std::string& device, const std::string& cache)
+    : landmarks_(std::make_unique<Net>(dir + "\\landmarks-regression-retail-0009.xml", device, cache)),
+      reid_(std::make_unique<Net>(dir + "\\face-reidentification-retail-0095.xml", device, cache)) {}
+
+// a w x h picture sampled from `src` through an affine map: source = (m0*x + m1*y + m2, m3*x + m4*y + m5), bilinear;
+// black outside the picture
+static Image warp(const Image& src, int w, int h, const double m[6]) {
+    Image out;
+    out.w = w; out.h = h;
+    out.rgb.assign(size_t(w) * h * 3, 0);
+    if (src.w < 2 || src.h < 2) return out;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const double sx = m[0] * x + m[1] * y + m[2], sy = m[3] * x + m[4] * y + m[5];
+            if (sx < 0 || sy < 0 || sx > src.w - 1 || sy > src.h - 1) continue;
+            const int x0 = std::min(int(sx), src.w - 2), y0 = std::min(int(sy), src.h - 2);
+            const double fx = sx - x0, fy = sy - y0;
+            const uint8_t* p00 = &src.rgb[(size_t(y0) * src.w + x0) * 3];
+            const uint8_t* p10 = p00 + 3;
+            const uint8_t* p01 = p00 + size_t(src.w) * 3;
+            const uint8_t* p11 = p01 + 3;
+            for (int c = 0; c < 3; c++) {
+                const double v = (p00[c] * (1 - fx) + p10[c] * fx) * (1 - fy) + (p01[c] * (1 - fx) + p11[c] * fx) * fy;
+                out.rgb[(size_t(y) * w + x) * 3 + size_t(c)] = uint8_t(std::clamp(v + 0.5, 0.0, 255.0));
+            }
+        }
+    return out;
+}
+
+bool FaceEmbedder::embed(const Image& img, const FaceBox& box, std::vector<float>& out, Image* aligned, std::string* why) {
+    auto no = [&](const char* w) { if (why) *why = w; return false; };
+    // the box, a little larger (as the landmarks network was trained), in pixels
+    const double bw = (box.x1 - box.x0) * img.w, bh = (box.y1 - box.y0) * img.h;
+    if (std::min(bw, bh) < 40) return no("smaller than 40 pixels");
+    const double cx = (box.x0 + box.x1) / 2 * img.w, cy = (box.y0 + box.y1) / 2 * img.h, rw = bw * 1.15, rh = bh * 1.15;
+    // 1. the landmarks, from the box at 48 x 48
+    const int L = 48;
+    const double crop[6] = {rw / L, 0, cx - rw / 2, 0, rh / L, cy - rh / 2};
+    const std::vector<float> lp = bgr_planes(warp(img, L, L, crop));
+    const auto lo = landmarks_->run({Tensor{Tensor::F32, {1, 3, L, L}, lp.data()}}).at(0);
+    if (lo.size() < 10) return no("no landmarks");
+    double px[5], py[5];                                           // eyes, nose, mouth corners, in the picture
+    for (int i = 0; i < 5; i++) { px[i] = cx - rw / 2 + lo[size_t(2 * i)] * rw; py[i] = cy - rh / 2 + lo[size_t(2 * i + 1)] * rh; }
+    // a face turned away: the eyes close together for the face's width
+    if (std::hypot(px[1] - px[0], py[1] - py[0]) < 0.22 * rw) return no("turned away");
+    // 2. the similarity (turn, scale, shift) that puts the five points where they sit on a face looking straight ahead
+    static const double ref[5][2] = {{30.2946 / 96, 51.6963 / 112}, {65.5318 / 96, 51.5014 / 112}, {48.0252 / 96, 71.7366 / 112},
+                                      {33.5493 / 96, 92.3655 / 112}, {62.7299 / 96, 92.2041 / 112}};
+    double msx = 0, msy = 0, mdx = 0, mdy = 0;
+    for (int i = 0; i < 5; i++) { msx += px[i] / 5; msy += py[i] / 5; mdx += ref[i][0] * kSize / 5; mdy += ref[i][1] * kSize / 5; }
+    double sa = 0, sb = 0, ss = 0;                                 // face = [a -b; b a] (picture - ms) + md
+    for (int i = 0; i < 5; i++) {
+        const double xs = px[i] - msx, ys = py[i] - msy, xd = ref[i][0] * kSize - mdx, yd = ref[i][1] * kSize - mdy;
+        sa += xs * xd + ys * yd; sb += xs * yd - ys * xd; ss += xs * xs + ys * ys;
+    }
+    if (ss <= 0) return no("landmarks on one point");
+    const double a = sa / ss, b = sb / ss, k = a * a + b * b;
+    // its inverse, from the face to the picture: picture = 1/k [a b; -b a] (face - md) + ms
+    const double ia = a / k, ib = b / k;
+    const double m[6] = {ia, ib, msx - ia * mdx - ib * mdy, -ib, ia, msy + ib * mdx - ia * mdy};
+    Image face = warp(img, kSize, kSize, m);
+    // 3. who it is
+    const std::vector<float> fp = bgr_planes(face);
+    auto e = reid_->run({Tensor{Tensor::F32, {1, 3, kSize, kSize}, fp.data()}}).at(0);
+    if (e.size() != size_t(kDim)) return no("unexpected output");
+    double n = 0;
+    for (float v : e) n += double(v) * v;
+    n = std::sqrt(n);
+    if (n <= 0) return no("empty description");
+    for (auto& v : e) v = float(v / n);
+    out = std::move(e);
+    if (aligned) *aligned = std::move(face);
+    return true;
 }
 
 std::string find_models(const std::string& data_dir) {

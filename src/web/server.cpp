@@ -115,7 +115,7 @@ int serve(Library& lib, const ServeOptions& opt) {
         Value f = Value::object();
         for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country"})
             if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
-        for (const char* k : {"limit", "offset", "group", "event"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
+        for (const char* k : {"limit", "offset", "group", "event", "person"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
         for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
         send_json(res, lib.query(f));
     });
@@ -138,6 +138,28 @@ int serve(Library& lib, const ServeOptions& opt) {
         send_json(res, lib.events(std::clamp(num("limit", 60), 1, 500), std::max(0, num("offset", 0)), std::max(1, num("min", 3))));
     });
     svr.Get("/api/places", [&](const httplib::Request&, httplib::Response& res) { send_json(res, lib.places(200)); });
+    svr.Get("/api/persons", [&](const httplib::Request& req, httplib::Response& res) {
+        const int min = req.has_param("min") ? std::max(1, std::atoi(req.get_param_value("min").c_str())) : 2;
+        send_json(res, lib.persons(min, req.get_param_value("hidden") == "1"));
+    });
+    // a person: {id, name} names it ("" removes the name), {id, hidden} hides it or shows it again, {id, into} merges it
+    // into another; {face} with remove: that face is nobody
+    svr.Post("/api/person", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const Value b = Value::parse(req.body);
+            if (b.has("face")) lib.remove_face(b["face"].integer());
+            else if (b.has("into")) lib.merge_persons(b["id"].integer(), b["into"].integer());
+            else if (b.has("hidden")) lib.hide_person(b["id"].integer(), b["hidden"].boolean());
+            else if (b.has("name")) lib.name_person(b["id"].integer(), b["name"].str());
+            else throw std::runtime_error("nothing to do");
+            send_json(res, Value::object({{"ok", true}}));
+        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    svr.Get(R"(/face/(\d+)\.webp)", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string key = lib.face_crop(std::atoll(req.matches[1].str().c_str()));
+        if (key.empty()) { res.status = 404; return; }
+        serve_file(res, lib.face_path(key), "image/webp", true);
+    });
     auto row_of = [&](const httplib::Request& req, Value& v) {
         v = lib.file(std::atoll(req.matches[1].str().c_str()));
         return !v.is_null();

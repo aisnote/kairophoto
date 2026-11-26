@@ -30,16 +30,22 @@ static const std::vector<Label>& labels() {
         // that is like nothing in the list goes to "people": seen with drawings, yards, garages)
         {"screen", 0, {"手机屏幕截图", "电脑屏幕"}, 1.1},
         {"object", 0, {"一件物品的特写", "室内的家具和房间", "工具和零件", "车辆", "纸箱和包装"}, 1.1},
-        {"art", 0, {"动漫或卡通插画", "一幅画", "贴纸或卡片上的图案"}, 1.1},
+        {"art", 0, {"动漫或卡通插画", "动漫人物", "卡通人物", "一幅画", "贴纸或卡片上的图案"}, 1.1},
         {"place", 0, {"地面或路面", "院子和围栏", "车库的天花板", "一面墙"}, 1.1},
     };
     return l;
+}
+
+static size_t art_label() {
+    for (size_t i = 0; i < labels().size(); i++) if (std::string(labels()[i].name) == "art") return i;
+    return 0;
 }
 
 namespace {
 struct Engine {
     std::unique_ptr<ai::Clip> clip;
     std::unique_ptr<ai::FaceDetector> faces;
+    std::unique_ptr<ai::FaceEmbedder> embedder;     // when its models are there
     std::string models, device;
 };
 std::mutex g_engine_mu;
@@ -58,6 +64,8 @@ Engine& engine(Library& lib, const std::string& device) {
     platform::make_dirs(cache);
     e->clip = std::make_unique<ai::Clip>(models + "\\clip", device, cache);
     e->faces = std::make_unique<ai::FaceDetector>(models + "\\face\\face-detection-retail-0004.xml", device, cache);
+    if (platform::exists(models + "\\face\\face-reidentification-retail-0095.xml") && platform::exists(models + "\\face\\landmarks-regression-retail-0009.xml"))
+        e->embedder = std::make_unique<ai::FaceEmbedder>(models + "\\face", device, cache);
     e->models = models;
     e->device = device;
     g_engine = std::move(e);
@@ -75,18 +83,75 @@ bool read_thumb(Library& lib, const std::string& key, Image& img, std::string& e
     WebPFree(p);
     return true;
 }
-
-// 4-byte scale, then each number as a signed byte of (value / scale)
-std::string pack(const std::vector<float>& v) {
-    float m = 1e-9f;
-    for (float x : v) m = std::max(m, std::fabs(x));
-    const float scale = m / 127;
-    std::string s(4 + v.size(), '\0');
-    std::memcpy(s.data(), &scale, 4);
-    for (size_t i = 0; i < v.size(); i++) s[4 + i] = char(int8_t(std::lround(v[i] / scale)));
-    return s;
-}
 }  // namespace
+
+// Who is in the photos with faces: each face found again in a larger picture (the original, decoded at about 1600 px),
+// aligned and described, its 128 x 128 picture kept; then the faces are sorted into persons.
+static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport& rep, const std::function<void(const AiProgress&)>& progress) {
+    if (!eng.embedder) return;
+    const auto t0 = Clock::now();
+    std::vector<FaceTodo> todo = lib.face_todo();
+    rep.face_photos = int64_t(todo.size());
+    if (todo.empty()) { rep.persons = lib.cluster_faces(); rep.face_seconds = since(t0); return; }
+    const int threads = opt.threads > 0 ? opt.threads : int(std::max(1u, std::thread::hardware_concurrency()));
+    std::mutex mu;
+    std::vector<FaceSave> done;
+    std::atomic<size_t> next{0};
+    std::atomic<int64_t> finished{0}, found{0};
+    auto worker = [&] {
+        for (;;) {
+            if (opt.stop && opt.stop->load()) break;
+            const size_t k = next++;
+            if (k >= todo.size()) break;
+            const FaceTodo& t = todo[k];
+            FaceSave fs{t.id, {}};
+            try {
+                std::string bytes, err;
+                Decoded d;
+                if (is_photo_ext(t.ext) && platform::read_file(t.path, bytes, err) && decode_small(t.ext, bytes, 1600, d, err)) {
+                    const auto boxes = eng.faces->boxes(d.img, 0.7f);
+                    for (size_t i = 0; i < boxes.size() && i < 50; i++) {
+                        const auto& b = boxes[i];
+                        std::vector<float> e;
+                        Image face;
+                        if (!eng.embedder->embed(d.img, b, e, &face)) continue;
+                        FaceRow r{b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, b.conf, pack(e), t.thumb + "_" + std::to_string(i)};
+                        const std::string path = lib.face_path(r.crop), webp = encode_webp(face, 80.f);
+                        platform::make_dirs(path.substr(0, path.find_last_of('\\')));
+                        std::string werr;
+                        platform::write_file_atomic(path, webp.data(), webp.size(), werr);
+                        fs.faces.push_back(std::move(r));
+                    }
+                }
+            } catch (const std::exception&) {}
+            found += int64_t(fs.faces.size());
+            std::lock_guard<std::mutex> l(mu);
+            done.push_back(std::move(fs));
+        }
+    };
+    std::vector<std::thread> pool;
+    for (int i = 0; i < threads; i++) pool.emplace_back(worker);
+    AiProgress pr;
+    pr.faces = true;
+    pr.todo = rep.face_photos;
+    auto last = Clock::now();
+    for (bool more = true; more;) {
+        more = finished < int64_t(todo.size()) && !(opt.stop && opt.stop->load());
+        if (more) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        else for (auto& t : pool) if (t.joinable()) t.join();
+        std::vector<FaceSave> batch;
+        { std::lock_guard<std::mutex> l(mu); batch.swap(done); }
+        finished += int64_t(batch.size());
+        lib.save_faces(batch);
+        pr.done = finished; pr.seconds = since(t0);
+        if (progress && (since(last) > 0.5 || !more)) { last = Clock::now(); progress(pr); }
+        if (more && finished >= int64_t(todo.size())) more = false;
+    }
+    for (auto& t : pool) if (t.joinable()) t.join();
+    rep.faces = found;
+    rep.persons = lib.cluster_faces();
+    rep.face_seconds = since(t0);
+}
 
 AiReport ai_status(Library& lib) {
     AiReport r;
@@ -108,8 +173,9 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
     rep.device = device_of(lib, opt.device);
     std::vector<AiTodo> todo = lib.ai_todo();
     rep.todo = int64_t(todo.size());
-    if (todo.empty()) return rep;
     Engine& eng = engine(lib, rep.device);
+    rep.faces_available = eng.embedder != nullptr;
+    if (todo.empty()) { face_pass(lib, eng, opt, rep, progress); return rep; }
     // the prompts' embeddings, once
     struct P { size_t label; std::vector<float> e; };
     std::vector<P> prompts;
@@ -160,6 +226,8 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
                 // people: a face that CLIP does not contradict (the detector also finds faces in machinery and drawings),
                 // or CLIP alone (people seen from behind or afar)
                 if (f.count > 0 && f.largest >= 0.002 && share[0] >= 0.2) a.flags |= kPeople;
+                // never a drawn or animated person (the detector finds their faces too)
+                if (share[art_label()] >= share[0]) a.flags &= ~kPeople;
                 a.labels = lj.dump();
             } catch (const std::exception& ex) {
                 a.error = ex.what();
@@ -194,6 +262,7 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
     }
     for (auto& t : pool) t.join();
     rep.stopped = opt.stop && opt.stop->load() && rep.done < rep.todo;
+    if (!rep.stopped) face_pass(lib, eng, opt, rep, progress);
     rep.groups = lib.regroup();
     rep.seconds = since(t0);
     if (progress) { pr.seconds = rep.seconds; progress(pr); }
