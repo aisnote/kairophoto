@@ -58,6 +58,15 @@ main { padding:12px 16px 60px; }
 #prev { left:8px; } #next { right:356px; }
 #close { position:absolute; top:10px; right:356px; font-size:18px; }
 .reason { color:var(--warn); margin:8px 0; }
+.events { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px; }
+.ev { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; }
+.ev img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; background:#20242b; }
+.ev .t { padding:6px 10px 8px; }
+.ev .t div:last-child { color:var(--dim); font-size:12px; }
+.places { display:flex; flex-wrap:wrap; gap:8px; }
+#crumb { display:none; margin-top:8px; color:var(--dim); }
+#crumb.show { display:flex; }
+#side a { color:var(--acc); text-decoration:none; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
 @media (max-width: 760px) { #side { display:none; } #next, #close { right:8px; } input[type=search] { width:140px; } }
 </style>
@@ -73,6 +82,7 @@ main { padding:12px 16px 60px; }
     <select id="sort"><option value="taken">按时间</option><option value="size">按大小</option><option value="path">按路径</option></select>
   </div>
   <div class="row chips" id="chips"></div>
+  <div class="row" id="crumb"></div>
   <div class="row" id="bar">
     <span id="selinfo"></span>
     <button id="selall">全选已加载</button>
@@ -107,6 +117,8 @@ const VIEWS = [
   { key:"document", label:"文档", f:{flag:"document"}, stat:s=>s.flags.document },
   { key:"food", label:"美食", f:{flag:"food"}, stat:s=>s.flags.food },
   { key:"pet", label:"宠物", f:{flag:"pet"}, stat:s=>s.flags.pet },
+  { key:"events", label:"事件", events:true, stat:s=>s.events, unit:"个" },
+  { key:"places", label:"地点", places:true, stat:s=>s.places, unit:"个" },
   { key:"exact", label:"完全重复", groups:"exact", stat:s=>s.groups.exact, unit:"组" },
   { key:"similar", label:"相似", groups:"similar", stat:s=>s.groups.similar, unit:"组" },
   { key:"suggest", label:"建议删除", f:{suggest:"1"}, stat:s=>s.suggest_delete.count },
@@ -157,7 +169,7 @@ function query(offset) {
     const p = new URLSearchParams({ ...view.f, text:$("q").value.trim(), limit:PAGE });
     return "/api/search?" + p;
   }
-  const p = new URLSearchParams({ ...view.f, limit:PAGE, offset, sort:$("sort").value });
+  const p = new URLSearchParams({ ...view.f, limit:PAGE, offset, sort:view.f.sort || $("sort").value });
   const q = $("q").value.trim(); if (q) p.set("q", q);
   const m = $("month").value;
   if (m) { p.set("from", m + "-01"); const [y, mo] = m.split("-").map(Number); p.set("to", mo === 12 ? `${y+1}-01-01` : `${y}-${String(mo+1).padStart(2,"0")}-01`); }
@@ -177,13 +189,33 @@ async function reload() {
   items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; window.scrollTo(0, 0);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
+  $("crumb").classList.toggle("show", !!view.crumb);
+  $("crumb").innerHTML = view.crumb ? `<a href="#v=${view.back}" style="color:var(--acc)">‹ ${view.backLabel}</a>&nbsp;&nbsp;${esc(view.crumb)}` : "";
   await more();
 }
 async function more() {
   if (loading || done) return;
   loading = true; $("more").textContent = "加载中…";
   try {
-    if (view.groups) {
+    if (view.events) {
+      const r = await api(`/api/events?limit=60&offset=${groupsOffset}`);
+      groupsOffset += r.list.length;
+      if (!$("content").querySelector(".events")) $("content").innerHTML = `<div class="events"></div>`;
+      $("content").querySelector(".events").insertAdjacentHTML("beforeend", r.list.map(e => {
+        const day = e.start.slice(0, 10), end = e.end.slice(0, 10) === day ? e.end.slice(11) : e.end;
+        const where = (e.places || []).slice(0, 3).join("、");
+        return `<div class="ev" data-ev="${e.event}"><img loading="lazy" src="/thumb/${e.cover}.webp" alt=""><div class="t"><div>${esc(where || "未知地点")}</div>` +
+          `<div>${esc(e.start)} – ${esc(end)} · ${[e.photos ? e.photos + " 张照片" : "", e.videos ? e.videos + " 个视频" : ""].filter(Boolean).join(" · ")}</div></div></div>`;
+      }).join(""));
+      done = groupsOffset >= r.events || !r.list.length;
+      $("more").textContent = done ? (r.events ? `共 ${r.events} 个事件（同一时间段、同一地点拍的照片，至少 3 张）` : "还没有事件：需要带拍摄时间的照片") : "";
+    } else if (view.places) {
+      const r = await api("/api/places");
+      $("content").innerHTML = `<div class="places">` + r.list.map(p =>
+        `<span class="chip" data-place="${esc(p.place)}" title="${esc(p.place_en)}">${esc(p.place)}<b>${p.count}</b></span>`).join("") + `</div>`;
+      done = true;
+      $("more").textContent = r.with_gps ? `${r.with_gps} 个文件带 GPS 位置` + (r.unnamed ? `，${r.unnamed} 个还没有地名（缺少 models\\places.tsv）` : "") : "没有带 GPS 位置的文件";
+    } else if (view.groups) {
       const g = await api(`/api/groups?kind=${view.groups}&limit=40&offset=${groupsOffset}`);
       groupsOffset += g.list.length;
       const byId = new Map(g.files.map(f => [f.id, f]));
@@ -224,6 +256,10 @@ function refreshSel() {
 }
 let lastClick = -1;
 $("content").addEventListener("click", e => {
+  const ev = e.target.closest(".ev[data-ev]");
+  if (ev) { location.hash = "event=" + ev.dataset.ev; return; }
+  const pl = e.target.closest("[data-place]");
+  if (pl) { location.hash = "place=" + encodeURIComponent(pl.dataset.place); return; }
   const del = e.target.closest("button[data-del]");
   if (del) { doTrash(del.dataset.del.split(",").map(Number)); return; }
   const t = e.target.closest(".tile"); if (!t) return;
@@ -236,10 +272,12 @@ $("content").addEventListener("click", e => {
   open(i);
 });
 $("chips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; location.hash = "v=" + c.dataset.k; });
-window.addEventListener("hashchange", () => { view = viewFromHash(); sel.clear(); refreshSel(); loadStats(); reload(); });
+window.addEventListener("hashchange", () => { closeView(); view = viewFromHash(); sel.clear(); refreshSel(); loadStats(); reload(); });
 function viewFromHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.has("q")) { $("q").value = h.get("q"); $("qmode").value = h.get("by") === "path" ? "path" : "text"; }   // #q=收据: a search, by description
+  if (h.has("event")) return { key:"event", f:{ event:h.get("event"), sort:"oldest" }, crumb:"一个事件里的照片和视频（按拍摄先后）", back:"events", backLabel:"事件" };
+  if (h.has("place")) return { key:"place", f:{ place:h.get("place") }, crumb:"在 " + h.get("place") + " 拍的", back:"places", backLabel:"地点" };
   return VIEWS.find(v => v.key === h.get("v")) || VIEWS[0];
 }
 $("selall").onclick = () => { items.forEach(f => sel.add(f.id)); refreshSel(); };
@@ -300,7 +338,9 @@ async function open(i) {
   if (d.duration) rows.push(["时长", d.duration.toFixed(1) + " 秒"]);
   if (d.make || d.model) rows.push(["相机", esc([d.make, d.model].filter(Boolean).join(" "))]);
   if (d.lens) rows.push(["镜头", esc(d.lens)]);
-  if (d.lat !== undefined) rows.push(["位置", `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`]);
+  if (d.place) rows.push(["地点", `<a href="#place=${encodeURIComponent(d.place)}" title="${esc(d.place_en)}">${esc(d.place)}</a>`]);
+  if (d.lat !== undefined) rows.push(["位置", `<a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=15/${d.lat}/${d.lon}" target="_blank" rel="noopener">${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</a>`]);
+  if (d.event) rows.push(["事件", `<a href="#event=${d.event}">同一事件的照片</a>`]);
   if (d.flags.length) rows.push(["标记", d.flags.map(k => FLAG_CN[k] || k).join("、")]);
   if (d.faces !== undefined) rows.push(["人脸", d.faces ? `${d.faces} 张（最大的占画面 ${(d.face_area * 100).toFixed(1)}%）` : "没有"]);
   if (d.labels) rows.push(["画面", Object.entries(d.labels).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(x => x[1] >= 0.05).map(([k, v]) => `${LABEL_CN[k] || k} ${(v * 100).toFixed(0)}%`).join("、")]);

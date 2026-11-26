@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include "core/places.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
@@ -33,10 +34,14 @@ CREATE INDEX IF NOT EXISTS files_taken ON files(taken);
 CREATE INDEX IF NOT EXISTS files_group ON files(group_id);
 CREATE INDEX IF NOT EXISTS files_status ON files(status, category);
 CREATE INDEX IF NOT EXISTS files_status_taken ON files(status, taken DESC, id DESC);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, start TEXT, end TEXT, count INTEGER, photos INTEGER, videos INTEGER,
+  place TEXT, places TEXT, cover INTEGER);
 CREATE TABLE IF NOT EXISTS trash_log(id INTEGER PRIMARY KEY, file_id INTEGER, from_path TEXT, to_path TEXT, at_ms INTEGER, restored_ms INTEGER);
 )SQL";
 
 static std::string shard(const std::string& key) { return key.size() >= 2 ? key.substr(0, 2) : "00"; }
+
+Library::~Library() = default;
 
 Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     if (!platform::make_dirs(data_)) throw DbError("cannot make the data folder " + data_);
@@ -48,6 +53,12 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "emb", "BLOB");
     add_column("files", "ai_labels", "TEXT");
     add_column("files", "ai_version", "INTEGER");
+    // places and events
+    add_column("files", "place", "TEXT");                 // "普莱森顿 · 美国"; '' when the GPS position is nowhere near a town
+    add_column("files", "place_en", "TEXT");
+    add_column("files", "country", "TEXT");               // ISO code
+    add_column("files", "event_id", "INTEGER");
+    db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
     if (setting("schema").empty()) set_setting("schema", "1");
 }
 
@@ -120,7 +131,7 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
   brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
   category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
   seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL,
-  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL
+  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL
 )SQL");
     const int64_t now = platform::now_ms();
     for (auto& f : batch) {
@@ -252,7 +263,7 @@ json::Value flags_json(uint32_t flags) {
 }
 
 static const char* kColumns = "id,path,rel,kind,ext,size,width,height,duration,taken_text,lat,lon,make,model,lens,flags,category,group_id,group_kind,"
-                              "best,suggest,reason,sharpness,brightness,status,error,trash_path,thumb,hash,mtime,software,faces,face_area,ai_labels";
+                              "best,suggest,reason,sharpness,brightness,status,error,trash_path,thumb,hash,mtime,software,faces,face_area,ai_labels,place,place_en,country,event_id";
 static Value row_json(Stmt& s) {
     Value o = Value::object();
     int c = 0;
@@ -278,6 +289,9 @@ static Value row_json(Stmt& s) {
     if (!s.null(c)) { o.set("faces", s.i64(c)); o.set("face_area", s.f64(c + 1)); }
     c += 2;
     { std::string v = s.text(c++); if (!v.empty()) { try { o.set("labels", Value::parse(v)); } catch (...) {} } }
+    for (const char* k : {"place", "place_en", "country"}) { std::string v = s.text(c++); if (!v.empty()) o.set(k, v); }
+    if (!s.null(c)) o.set("event", s.i64(c));
+    c++;
     return o;
 }
 
@@ -297,7 +311,13 @@ Value Library::query(const Value& f) {
     if (f["grouped"].boolean()) where += " AND group_id IS NOT NULL";
     if (f.has("group")) { where += " AND group_id=?"; binds.push_back({1, std::to_string(f["group"].integer())}); }
     if (f["suggest"].boolean()) where += " AND suggest=1";
-    if (f.has("q")) { where += " AND (path LIKE ? OR model LIKE ? OR lens LIKE ?)"; for (int i = 0; i < 3; i++) binds.push_back({0, "%" + f["q"].str() + "%"}); }
+    if (f.has("q")) {
+        where += " AND (path LIKE ? OR model LIKE ? OR lens LIKE ? OR place LIKE ? OR place_en LIKE ?)";
+        for (int i = 0; i < 5; i++) binds.push_back({0, "%" + f["q"].str() + "%"});
+    }
+    if (f.has("place")) { where += " AND (place LIKE ? OR place_en LIKE ?)"; for (int i = 0; i < 2; i++) binds.push_back({0, "%" + f["place"].str() + "%"}); }
+    if (f.has("country")) { where += " AND country=?"; binds.push_back({0, f["country"].str()}); }
+    if (f.has("event")) { where += " AND event_id=?"; binds.push_back({1, std::to_string(f["event"].integer())}); }
     if (f.has("from")) { where += " AND taken_text>=?"; binds.push_back({0, f["from"].str()}); }
     if (f.has("to")) { where += " AND taken_text<?"; binds.push_back({0, f["to"].str()}); }
     if (f.has("ids")) {
@@ -306,7 +326,7 @@ Value Library::query(const Value& f) {
         where += ")";
     }
     const std::string sort = f["sort"].str("taken");
-    const std::string order = sort == "size" ? " ORDER BY size DESC" : sort == "path" ? " ORDER BY path" : sort == "group" ? " ORDER BY group_id, best DESC, taken"
+    const std::string order = sort == "size" ? " ORDER BY size DESC" : sort == "path" ? " ORDER BY path" : sort == "oldest" ? " ORDER BY taken, id" : sort == "group" ? " ORDER BY group_id, best DESC, taken"
                                                                                                                           : " ORDER BY taken DESC, id DESC";
     const int64_t limit = std::clamp<int64_t>(f["limit"].integer(200), 1, 5000), offset = std::max<int64_t>(0, f["offset"].integer(0));
     auto bind_all = [&](Stmt& s) { int i = 1; for (auto& b : binds) { if (b.first) s.bind(i++, int64_t(std::stoll(b.second))); else s.bind(i++, b.second); } };
@@ -373,9 +393,10 @@ Value Library::stats() {
     struct CB { int64_t count = 0, bytes = 0; void add(int64_t s) { count++; bytes += s; } Value json() const { return Value::object({{"count", count}, {"bytes", bytes}}); } };
     CB all, photos, videos, suggest, grouped, errors, missing, trashed;
     std::map<std::string, int64_t> cats, months;
+    std::set<std::string> places;
     std::map<std::string, std::set<int64_t>> groups;
     int64_t flag_counts[32] = {0};
-    auto s = db_->prepare("SELECT status, kind, category, flags, suggest, group_id, group_kind, size, substr(taken_text,1,7) FROM files");
+    auto s = db_->prepare("SELECT status, kind, category, flags, suggest, group_id, group_kind, size, substr(taken_text,1,7), place FROM files");
     while (s.step()) {
         const std::string st = s.text(0);
         const int64_t size = s.i64(7);
@@ -392,6 +413,7 @@ Value Library::stats() {
         if (!s.null(5)) { grouped.add(size); groups[s.text(6)].insert(s.i64(5)); }
         const std::string m = s.text(8);
         if (!m.empty()) months[m]++;
+        if (!s.null(9)) { std::string p = s.text(9); if (!p.empty()) places.insert(std::move(p)); }
     }
     Value o = Value::object();
     o.set("all", all.json()); o.set("photos", photos.json()); o.set("videos", videos.json()); o.set("suggest_delete", suggest.json());
@@ -408,6 +430,12 @@ Value Library::stats() {
     Value ms = Value::array();
     for (auto it = months.rbegin(); it != months.rend(); ++it) ms.push(Value::object({{"month", it->first}, {"count", it->second}}));
     o.set("months", ms);
+    {
+        auto e = db_->prepare("SELECT COUNT(*) FROM events WHERE count>=3");
+        e.step();
+        o.set("events", e.i64(0));
+        o.set("places", int64_t(places.size()));
+    }
     o.set("trash_dir", setting_unlocked("trash_dir"));
     Value rs = Value::array();
     auto r = db_->prepare("SELECT path FROM roots ORDER BY id");

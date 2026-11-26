@@ -11,6 +11,7 @@
 #include "json/json.hpp"
 
 namespace kp {
+class Places;
 
 // Raised when the analysis changes: files analysed by an older version are analysed again by the next scan.
 constexpr int kAnalysisVersion = 3;
@@ -85,6 +86,7 @@ class Library {
   public:
     // data: the folder of the database and the thumbnails (platform::data_dir() unless given)
     explicit Library(const std::string& data);
+    ~Library();
     Db& db() { return *db_; }
     const std::string& data() const { return data_; }
     std::string thumb_path(const std::string& key) const;   // data/thumbs/ab/<key>.webp
@@ -118,6 +120,9 @@ class Library {
     json::Value query(const json::Value& filter);
     json::Value file(int64_t id);
     json::Value groups(const std::string& kind, int limit, int offset);   // kind: exact | similar | "" both
+    // events: pictures taken close together in time (and place), newest first; those of at least min_count files
+    json::Value events(int limit, int offset, int min_count);
+    json::Value places(int limit);                          // the places of the pictures, most pictures first
     json::Value stats();
 
     // Moves files to the trash folder (keeping their path below their root), or back. Each result: {id, ok, path, error}.
@@ -128,6 +133,11 @@ class Library {
   private:
     std::string setting_unlocked(const std::string& key, const std::string& fallback = "");
     void add_column(const char* table, const char* column, const char* type);
+    // after regroup (events.cpp): the place of each picture with GPS, then the events
+    void assign_places_unlocked();
+    void regroup_events_unlocked();
+    std::unique_ptr<Places> places_;
+    bool places_tried_ = false;
     // the embeddings, kept in memory for search: rebuilt when emb_gen_ changes (every save)
     struct Emb { int64_t id; float scale; std::vector<int8_t> v; };
     std::vector<Emb> embs_;

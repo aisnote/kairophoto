@@ -195,6 +195,8 @@ int Library::regroup() {
         u.run();
     }
     t.commit();
+    assign_places_unlocked();
+    regroup_events_unlocked();
     return count;
 }
 

@@ -207,11 +207,12 @@ int cmd_status(int argc, char** argv) {
 }
 
 int cmd_query(int argc, char** argv) {
-    Args a = parse(argc, argv, {"category", "kind", "flag", "group", "q", "from", "to", "sort", "limit", "offset", "status"}, {"suggest", "grouped"});
+    Args a = parse(argc, argv, {"category", "kind", "flag", "group", "event", "place", "country", "q", "from", "to", "sort", "limit", "offset", "status"},
+                   {"suggest", "grouped"});
     Library lib = open_library(a);
     Value f = Value::object();
-    for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status"}) if (a.has(k)) f.set(k, a.get(k));
-    for (const char* k : {"group", "limit", "offset"}) if (a.has(k)) f.set(k, a.num(k, 0));
+    for (const char* k : {"category", "kind", "flag", "place", "country", "q", "from", "to", "sort", "status"}) if (a.has(k)) f.set(k, a.get(k));
+    for (const char* k : {"group", "event", "limit", "offset"}) if (a.has(k)) f.set(k, a.num(k, 0));
     if (a.has("suggest")) f.set("suggest", true);
     if (a.has("grouped")) f.set("grouped", true);
     Value r = lib.query(f);
@@ -241,6 +242,42 @@ int cmd_dupes(int argc, char** argv) {
     }
     t += std::to_string(g["groups"].integer()) + " groups; deleting the suggested ones frees " + gb(g["bytes_to_free"].integer()) + "\n";
     emit(g, t);
+    return 0;
+}
+
+int cmd_events(int argc, char** argv) {
+    Args a = parse(argc, argv, {"limit", "offset", "min"}, {});
+    Library lib = open_library(a);
+    Value e = lib.events(int(a.num("limit", 50)), int(a.num("offset", 0)), int(a.num("min", 3)));
+    std::string t;
+    for (auto& x : e["list"].items()) {
+        char line[200];
+        snprintf(line, sizeof line, "%8lld  %s .. %s  %4lld photos %3lld videos  ", (long long)x["event"].integer(), x["start"].str().c_str(),
+                 x["end"].str().substr(x["start"].str().substr(0, 10) == x["end"].str().substr(0, 10) ? 11 : 0).c_str(),
+                 (long long)x["photos"].integer(), (long long)x["videos"].integer());
+        std::string places;
+        for (auto& p : x["places"].items()) places += (places.empty() ? "" : ", ") + p.str();
+        t += line + places + "\n";
+    }
+    t += std::to_string(e["events"].integer()) + " events of " + std::to_string(a.num("min", 3)) + " files or more; "
+         "kairophoto query --event ID --sort oldest lists one\n";
+    emit(e, t);
+    return 0;
+}
+
+int cmd_places(int argc, char** argv) {
+    Args a = parse(argc, argv, {"limit"}, {});
+    Library lib = open_library(a);
+    Value p = lib.places(int(a.num("limit", 100)));
+    std::string t;
+    for (auto& x : p["list"].items()) {
+        char line[64];
+        snprintf(line, sizeof line, "%7lld  ", (long long)x["count"].integer());
+        t += line + x["place"].str() + "  (" + x["place_en"].str() + ")\n";
+    }
+    t += std::to_string(p["with_gps"].integer()) + " files with a GPS position";
+    if (p["unnamed"].integer()) t += ", " + std::to_string(p["unnamed"].integer()) + " not named yet (no models\\places.tsv)";
+    emit(p, t + "\n");
     return 0;
 }
 
@@ -387,6 +424,8 @@ const Command kCommands[] = {
                            "                 [--suggest] [--grouped] [--group ID] [--q TEXT] [--from 2024-01-01] [--to 2025-01-01]\n"
                            "                 [--sort taken|size|path|group] [--status ok|trashed|missing|error|all] [--limit N] [--offset N] [--json]"},
     {"dupes", "duplicate groups (exact copies, near duplicates) and the one to keep in each", "kairophoto dupes [--kind exact|similar] [--limit N] [--offset N] [--json]"},
+    {"events", "events: pictures taken close together in time and place (an outing, a trip day)", "kairophoto events [--min 3] [--limit N] [--offset N] [--json]"},
+    {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
     {"restore", "move files back from the trash folder", "kairophoto restore <id>... [--dry-run] [--json]"},
@@ -430,6 +469,8 @@ int main(int argc, char** argv) {
         if (n == "query") return cmd_query(argc, argv);
         if (n == "dupes") return cmd_dupes(argc, argv);
         if (n == "explain") return cmd_explain(argc, argv);
+        if (n == "events") return cmd_events(argc, argv);
+        if (n == "places") return cmd_places(argc, argv);
         if (n == "trash") return cmd_trash(argc, argv, true);
         if (n == "restore") return cmd_trash(argc, argv, false);
         if (n == "config") return cmd_config(argc, argv);

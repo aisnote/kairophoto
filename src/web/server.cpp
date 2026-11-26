@@ -105,7 +105,7 @@ int serve(Library& lib, const ServeOptions& opt) {
         if (!ai_on) { send_json(res, Value::object({{"error", "no AI: search by description needs OpenVINO and the models"}}), 400); return; }
         try {
             Value f = Value::object();
-            for (const char* k : {"category", "kind", "flag", "from", "to", "status"}) if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
+            for (const char* k : {"category", "kind", "flag", "from", "to", "status", "place", "country"}) if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
             for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
             const int limit = req.has_param("limit") ? std::clamp(std::atoi(req.get_param_value("limit").c_str()), 1, 1000) : 300;
             send_json(res, lib.search(text_embedding(lib, req.get_param_value("text")), f, limit));
@@ -113,8 +113,9 @@ int serve(Library& lib, const ServeOptions& opt) {
     });
     svr.Get("/api/files", [&](const httplib::Request& req, httplib::Response& res) {
         Value f = Value::object();
-        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status"}) if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
-        for (const char* k : {"limit", "offset", "group"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
+        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country"})
+            if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
+        for (const char* k : {"limit", "offset", "group", "event"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
         for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
         send_json(res, lib.query(f));
     });
@@ -132,6 +133,11 @@ int serve(Library& lib, const ServeOptions& opt) {
         if (ids.size()) g.set("files", lib.query(Value::object({{"ids", ids}, {"limit", int64_t(5000)}, {"sort", "group"}}))["files"]);
         send_json(res, g);
     });
+    svr.Get("/api/events", [&](const httplib::Request& req, httplib::Response& res) {
+        auto num = [&](const char* k, int d) { return req.has_param(k) ? std::atoi(req.get_param_value(k).c_str()) : d; };
+        send_json(res, lib.events(std::clamp(num("limit", 60), 1, 500), std::max(0, num("offset", 0)), std::max(1, num("min", 3))));
+    });
+    svr.Get("/api/places", [&](const httplib::Request&, httplib::Response& res) { send_json(res, lib.places(200)); });
     auto row_of = [&](const httplib::Request& req, Value& v) {
         v = lib.file(std::atoll(req.matches[1].str().c_str()));
         return !v.is_null();
