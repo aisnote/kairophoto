@@ -77,7 +77,22 @@ main { padding:12px 16px 60px; }
 #crumb.show { display:flex; }
 #side a { color:var(--acc); text-decoration:none; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
-@media (max-width: 760px) { #side { display:none; } #next, #close { right:8px; } input[type=search] { width:140px; } }
+#vbar { display:none; }
+/* phones: the details panel opens over the picture on demand; a bar at the bottom holds the actions */
+@media (max-width: 760px) {
+  #view { background:#000; }
+  #side { display:none; position:absolute; left:0; right:0; bottom:calc(56px + env(safe-area-inset-bottom)); width:auto; max-height:60vh; border-left:0; border-top:1px solid var(--line); z-index:2; }
+  #side.show { display:block; }
+  #vbar { display:flex; position:absolute; left:0; right:0; bottom:0; gap:8px; align-items:center; padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:rgba(17,19,23,.94); border-top:1px solid var(--line); z-index:3; }
+  #vbar button { padding:8px 14px; font-size:15px; }
+  #stage { padding-bottom:calc(56px + env(safe-area-inset-bottom)); }
+  #stage img, #stage video { max-height:calc(100dvh - 56px - env(safe-area-inset-bottom)); }
+  .nav { width:36px; height:52px; font-size:22px; }
+  #next, #close { right:8px; }
+  input[type=search] { width:140px; }
+  .tile .check { opacity:.6; width:28px; height:28px; }
+  .tile .check::after { left:6px !important; top:2px !important; }
+}
 </style>
 </head>
 <body>
@@ -110,6 +125,7 @@ main { padding:12px 16px 60px; }
   <div id="stage"></div>
   <button class="nav" id="prev">‹</button><button class="nav" id="next">›</button><button id="close">✕</button>
   <div id="side"></div>
+  <div id="vbar"><button id="vinfo">信息</button><a id="vdl" href="#"><button>下载</button></a><span style="flex:1"></span><button id="vact" class="danger">移到回收站</button></div>
 </div>
 <div id="toast"></div>
 <script>
@@ -405,13 +421,28 @@ async function open(i) {
     (d.status === "trashed" ? `<button class="primary" id="vrestore">恢复</button>` : `<button class="danger" id="vtrash">移到回收站</button>`) +
     `<a href="/original/${d.id}?download=1"><button>下载原文件</button></a></p>`;
   if ($("vtrash")) $("vtrash").onclick = () => doTrash([d.id]);
+  // the phone's bar
+  const trashed = d.status === "trashed";
+  $("vact").textContent = trashed ? "恢复" : "移到回收站";
+  $("vact").className = trashed ? "primary" : "danger";
+  $("vact").onclick = () => (trashed ? doRestore : doTrash)([d.id]);
+  $("vdl").href = `/original/${d.id}?download=1`;
   $("side").querySelectorAll("button[data-notface]").forEach(b => b.onclick = async () => {
     await personDo({ face:+b.dataset.notface }, "已从这个人里去掉这张脸"); open(cur);
   });
   if ($("vrestore")) $("vrestore").onclick = () => doRestore([d.id]);
   for (const k of [i - 1, i + 1]) if (items[k]) new Image().src = `/preview/${items[k].id}.webp`;   // the neighbours, ahead
 }
-function closeView() { $("view").classList.remove("show"); $("stage").innerHTML = ""; cur = -1; }
+$("vinfo").onclick = () => $("side").classList.toggle("show");
+// swipe left or right for the next or previous picture
+let touchX = null;
+$("stage").addEventListener("touchstart", e => { touchX = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive:true });
+$("stage").addEventListener("touchend", e => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+  if (Math.abs(dx) > 60) (dx < 0 ? $("next") : $("prev")).onclick();
+});
+function closeView() { $("side").classList.remove("show"); $("view").classList.remove("show"); $("stage").innerHTML = ""; cur = -1; }
 $("close").onclick = closeView;
 $("prev").onclick = () => open(cur - 1);
 $("next").onclick = () => { if (cur + 1 >= items.length) more().then(() => open(cur + 1)); else open(cur + 1); };
