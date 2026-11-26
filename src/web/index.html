@@ -68,7 +68,8 @@ main { padding:12px 16px 60px; }
     <h1>KairoPhoto</h1><span id="summary"></span>
     <span style="flex:1"></span>
     <select id="month"><option value="">全部时间</option></select>
-    <input id="q" type="search" placeholder="路径、相机、镜头…">
+    <select id="qmode" title="搜索方式"><option value="text">按画面</option><option value="path">按文件名</option></select>
+    <input id="q" type="search" placeholder="描述画面，如：海边的日落">
     <select id="sort"><option value="taken">按时间</option><option value="size">按大小</option><option value="path">按路径</option></select>
   </div>
   <div class="row chips" id="chips"></div>
@@ -101,6 +102,11 @@ const VIEWS = [
   { key:"screenshot", label:"截图", f:{category:"screenshot"}, stat:s=>s.categories.screenshot },
   { key:"selfie", label:"自拍", f:{category:"selfie"}, stat:s=>s.categories.selfie },
   { key:"saved", label:"非相机图片", f:{category:"saved"}, stat:s=>s.categories.saved },
+  { key:"people", label:"人物", f:{flag:"people"}, stat:s=>s.flags.people },
+  { key:"landscape", label:"风景", f:{flag:"landscape"}, stat:s=>s.flags.landscape },
+  { key:"document", label:"文档", f:{flag:"document"}, stat:s=>s.flags.document },
+  { key:"food", label:"美食", f:{flag:"food"}, stat:s=>s.flags.food },
+  { key:"pet", label:"宠物", f:{flag:"pet"}, stat:s=>s.flags.pet },
   { key:"exact", label:"完全重复", groups:"exact", stat:s=>s.groups.exact, unit:"组" },
   { key:"similar", label:"相似", groups:"similar", stat:s=>s.groups.similar, unit:"组" },
   { key:"suggest", label:"建议删除", f:{suggest:"1"}, stat:s=>s.suggest_delete.count },
@@ -113,7 +119,8 @@ const VIEWS = [
   { key:"trashed", label:"回收站", f:{status:"trashed"}, stat:s=>s.trashed.count },
   { key:"errors", label:"读取出错", f:{status:"error"}, stat:s=>s.errors.count },
 ];
-const FLAG_CN = { screenshot:"截图", selfie:"自拍", blurry:"模糊", dark:"过暗", overexposed:"过曝", tiny:"小图", short_video:"短视频", no_date:"无拍摄时间", no_camera:"非相机图片", people:"人物", landscape:"风景", document:"文档" };
+const FLAG_CN = { screenshot:"截图", selfie:"自拍", blurry:"模糊", dark:"过暗", overexposed:"过曝", tiny:"小图", short_video:"短视频", no_date:"无拍摄时间", no_camera:"非相机图片", people:"人物", landscape:"风景", document:"文档", food:"美食", pet:"宠物" };
+const LABEL_CN = { people:"人物", landscape:"风景", document:"文档", food:"美食", pet:"宠物", screen:"屏幕", object:"物品", art:"插画", place:"场所" };
 const PAGE = 300;
 let stats = null, view = VIEWS[0], items = [], total = 0, loading = false, done = false, sel = new Set(), cur = -1, groupsOffset = 0;
 const $ = id => document.getElementById(id);
@@ -140,9 +147,16 @@ async function loadStats() {
   m.innerHTML = `<option value="">全部时间</option>` + stats.months.map(x => `<option value="${x.month}">${x.month}（${x.count}）</option>`).join("");
   m.value = keep;
   $("notice").textContent = stats.trash_dir ? "" : "提示：还没有设置回收站目录，删除功能不可用。请先运行：kairophoto config trash <目录>";
+  if (!stats.ai || !stats.ai.available) { $("qmode").value = "path"; $("qmode").style.display = "none"; $("q").placeholder = "路径、相机、镜头…"; }
+  else if (stats.ai.looked_at < stats.all.count) $("notice").textContent += ` AI 已看过 ${stats.ai.looked_at} / ${stats.all.count} 张，其余的分类和画面搜索要等它看完（kairophoto ai）。`;
 }
 
+function searching() { return $("qmode").value === "text" && $("q").value.trim() && stats && stats.ai && stats.ai.available; }
 function query(offset) {
+  if (searching()) {
+    const p = new URLSearchParams({ ...view.f, text:$("q").value.trim(), limit:PAGE });
+    return "/api/search?" + p;
+  }
   const p = new URLSearchParams({ ...view.f, limit:PAGE, offset, sort:$("sort").value });
   const q = $("q").value.trim(); if (q) p.set("q", q);
   const m = $("month").value;
@@ -187,13 +201,15 @@ async function more() {
       $("more").textContent = done ? (g.groups ? `共 ${g.groups} 组，建议删除的可释放 ${gb(g.bytes_to_free)}` : "没有这类照片") : "";
     } else {
       const r = await api(query(items.length));
+      if (searching()) { r.total = r.files.length; r.bytes = r.files.reduce((a, f) => a + f.size, 0); }
       total = r.total;
       let grid = $("content").querySelector(".grid");
       if (!grid) { $("content").innerHTML = `<div class="grid"></div>`; grid = $("content").querySelector(".grid"); }
       grid.insertAdjacentHTML("beforeend", r.files.map((f, k) => tile(f, items.length + k)).join(""));
       items.push(...r.files);
-      done = items.length >= total || !r.files.length;
-      $("more").textContent = done ? (total ? `共 ${total} 个，${gb(r.bytes)}` : "这里是空的") : "";
+      done = items.length >= total || !r.files.length || searching();
+      $("more").textContent = searching() ? `与“${esc($("q").value.trim())}”最相近的 ${total} 个（共比较 ${r.searched} 张）` :
+        done ? (total ? `共 ${total} 个，${gb(r.bytes)}` : "这里是空的") : "";
     }
   } catch (e) { $("more").textContent = "出错了：" + e.message; }
   loading = false;
@@ -221,12 +237,17 @@ $("content").addEventListener("click", e => {
 });
 $("chips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; location.hash = "v=" + c.dataset.k; });
 window.addEventListener("hashchange", () => { view = viewFromHash(); sel.clear(); refreshSel(); loadStats(); reload(); });
-function viewFromHash() { const k = new URLSearchParams(location.hash.slice(1)).get("v"); return VIEWS.find(v => v.key === k) || VIEWS[0]; }
+function viewFromHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has("q")) { $("q").value = h.get("q"); $("qmode").value = h.get("by") === "path" ? "path" : "text"; }   // #q=收据: a search, by description
+  return VIEWS.find(v => v.key === h.get("v")) || VIEWS[0];
+}
 $("selall").onclick = () => { items.forEach(f => sel.add(f.id)); refreshSel(); };
 $("selnone").onclick = () => { sel.clear(); refreshSel(); };
 $("trash").onclick = () => doTrash([...sel]);
 $("restore").onclick = () => doRestore([...sel]);
 for (const id of ["month", "sort"]) $(id).onchange = reload;
+$("qmode").onchange = () => { $("q").placeholder = $("qmode").value === "text" ? "描述画面，如：海边的日落" : "路径、相机、镜头…"; if ($("q").value.trim()) reload(); };
 let qt; $("q").oninput = () => { clearTimeout(qt); qt = setTimeout(reload, 300); };
 window.addEventListener("scroll", () => { if (innerHeight + scrollY > document.body.offsetHeight - 1200) more(); });
 
@@ -281,6 +302,9 @@ async function open(i) {
   if (d.lens) rows.push(["镜头", esc(d.lens)]);
   if (d.lat !== undefined) rows.push(["位置", `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`]);
   if (d.flags.length) rows.push(["标记", d.flags.map(k => FLAG_CN[k] || k).join("、")]);
+  if (d.faces !== undefined) rows.push(["人脸", d.faces ? `${d.faces} 张（最大的占画面 ${(d.face_area * 100).toFixed(1)}%）` : "没有"]);
+  if (d.labels) rows.push(["画面", Object.entries(d.labels).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(x => x[1] >= 0.05).map(([k, v]) => `${LABEL_CN[k] || k} ${(v * 100).toFixed(0)}%`).join("、")]);
+  if (f.score !== undefined) rows.push(["相近度", f.score.toFixed(3)]);
   rows.push(["清晰度", d.sharpness.toFixed(0)], ["亮度", d.brightness.toFixed(0)]);
   if (d.group) rows.push(["分组", `${d.group_kind === "exact" ? "完全相同" : "相似"} · ${d.group_files.length} 张 · ${d.best ? "推荐保留这张" : "不是推荐保留的那张"}`]);
   if (d.error) rows.push(["错误", esc(d.error)]);

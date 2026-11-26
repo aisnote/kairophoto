@@ -7,6 +7,9 @@
 #include <png.h>
 #include <random>
 #include <turbojpeg.h>
+#include <cmath>
+#include <thread>
+#include "ai/vision.hpp"
 #include "core/features.hpp"
 #include "core/image.hpp"
 #include "core/library.hpp"
@@ -107,8 +110,61 @@ static int bench(int n) {
     return 0;
 }
 
+// --clip <models>: the C++ tokenizer and encoders against the references written by tools/export_models.py
+static int clip_check(const std::string& models) {
+    std::string text, err;
+    if (!platform::read_file(models + "\\clip\\reference.json", text, err)) { std::printf("%s\n", err.c_str()); return 1; }
+    const json::Value ref = json::Value::parse(text);
+    ai::Tokenizer tok(models + "\\clip\\vocab.txt");
+    ai::Clip clip(models + "\\clip", "CPU", "");
+    auto cosine = [](const std::vector<float>& a, const json::Value& b) {
+        double d = 0, na = 0, nb = 0;
+        for (size_t i = 0; i < a.size(); i++) { const double y = b[i].num(); d += a[i] * y; na += double(a[i]) * a[i]; nb += y * y; }
+        return d / std::sqrt(na * nb);
+    };
+    for (size_t t = 0; t < ref["texts"].size(); t++) {
+        std::vector<int64_t> ids, mask;
+        tok.encode(ref["texts"][t].str(), 52, ids, mask);
+        bool same = true;
+        for (size_t i = 0; i < 52; i++) same = same && ids[i] == ref["text_ids"][t][i].integer();
+        CHECK(same);
+        const double c = cosine(clip.text(ref["texts"][t].str()), ref["text"][t]);
+        std::printf("text \"%s\": tokens %s, cosine %.5f\n", ref["texts"][t].str().c_str(), same ? "same" : "DIFFER", c);
+        CHECK(c > 0.999);
+    }
+    std::string png;
+    platform::read_file(models + "\\clip\\reference.png", png, err);
+    Image img;
+    decode_png(png, img, err);
+    const double c = cosine(clip.image(img), ref["image"]);
+    std::printf("image: cosine %.5f\n", c);
+    CHECK(c > 0.98);
+    using Clk = std::chrono::steady_clock;
+    ai::FaceDetector fd(models + "\\face\\face-detection-retail-0004.xml", "CPU", "");
+    fd.detect(img);                                                  // both compiled (warmed) before timing
+    for (int threads : {1, 4, 12}) {
+        const int per = threads == 1 ? 10 : 60 / threads;
+        auto t0 = Clk::now();
+        std::vector<std::thread> pool;
+        for (int k = 0; k < threads; k++) pool.emplace_back([&] { for (int i = 0; i < per; i++) clip.image(img); });
+        for (auto& t : pool) t.join();
+        const double s = std::chrono::duration<double>(Clk::now() - t0).count();
+        std::printf("image encoder, %2d threads: %.1f pictures a second\n", threads, per * threads / s);
+    }
+    {
+        auto t0 = Clk::now();
+        std::vector<std::thread> pool;
+        for (int k = 0; k < 12; k++) pool.emplace_back([&] { for (int i = 0; i < 20; i++) fd.detect(img); });
+        for (auto& t : pool) t.join();
+        std::printf("face detector, 12 threads: %.0f pictures a second\n", 240 / std::chrono::duration<double>(Clk::now() - t0).count());
+    }
+    std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--bench") return bench(std::atoi(argv[2]));
+    if (argc == 3 && std::string(argv[1]) == "--clip") return clip_check(argv[2]);
     // features: a picture and its re-encoded, slightly shrunk copy hash alike; another picture does not
     {
         Image a = make_picture(800, 600, 1), b = resize_fit(a, 700), c = make_picture(800, 600, 2);
@@ -153,6 +209,7 @@ int main(int argc, char** argv) {
         CHECK(r.listed == 8);
         CHECK(r.analysed == 8);
         CHECK(r.errors == 0);
+        for (auto& e : r.error_samples) std::printf("  error: %s: %s\n", e.first.c_str(), e.second.c_str());
         auto all = lib.query(json::Value::object({{"sort", "path"}}));
         CHECK(all["total"].integer() == 8);
         auto shots = lib.query(json::Value::object({{"category", "screenshot"}}));

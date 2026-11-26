@@ -28,6 +28,8 @@ class Stmt {
     Stmt& bind(int i, const std::string& v) { check(sqlite3_bind_text(s_, i, v.data(), int(v.size()), SQLITE_TRANSIENT)); return *this; }
     Stmt& bind(int i, const char* v) { return bind(i, std::string(v)); }
     Stmt& bind_null(int i) { check(sqlite3_bind_null(s_, i)); return *this; }
+    Stmt& bind_blob(int i, const std::string& v) { check(sqlite3_bind_blob(s_, i, v.data(), int(v.size()), SQLITE_TRANSIENT)); return *this; }
+    std::string blob(int c) const { auto p = sqlite3_column_blob(s_, c); return p ? std::string(static_cast<const char*>(p), size_t(sqlite3_column_bytes(s_, c))) : std::string(); }
     // true while there is a row
     bool step() {
         const int r = sqlite3_step(s_);

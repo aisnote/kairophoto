@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "core/library.hpp"
 #include "core/scan.hpp"
@@ -72,9 +73,24 @@ std::vector<int64_t> ids_from(const std::vector<std::string>& pos, size_t from) 
 
 std::atomic<bool> g_stop{false};
 
+Value ai_json(const AiReport& r) {
+    Value v = Value::object({{"available", r.available}, {"todo", r.todo}, {"done", r.done}, {"errors", r.errors}, {"seconds", r.seconds},
+                             {"load_seconds", r.load_seconds}, {"stopped", r.stopped}, {"device", r.device}, {"models", r.models}, {"runtime", r.runtime}});
+    if (!r.why_not.empty()) v.set("why_not", r.why_not);
+    return v;
+}
+std::string ai_text(const AiReport& r) {
+    char b[300];
+    if (!r.available) { snprintf(b, sizeof b, "AI: not used (%s)\n", r.why_not.c_str()); return b; }
+    if (!r.todo) return "AI: nothing new to look at\n";
+    snprintf(b, sizeof b, "AI (%s): %lld of %lld looked at in %.1f s (%.1f a second), %lld errors%s\n", r.device.c_str(), (long long)r.done, (long long)r.todo, r.seconds,
+             r.seconds > 0 ? r.done / r.seconds : 0.0, (long long)r.errors, r.stopped ? "; stopped, run `kairophoto ai` to go on" : "");
+    return b;
+}
+
 // ---------------------------------------------------------------------------------------------------------- commands
 int cmd_scan(int argc, char** argv) {
-    Args a = parse(argc, argv, {"threads"}, {"force", "quiet"});
+    Args a = parse(argc, argv, {"threads"}, {"force", "quiet", "no-ai"});
     if (a.pos.empty()) throw Usage("which folders? kairophoto scan <folder> [<folder>...]");
     Library lib = open_library(a);
     ScanOptions o;
@@ -104,8 +120,62 @@ int cmd_scan(int argc, char** argv) {
     std::string text = t;
     for (size_t i = 0; i < r.error_samples.size() && i < 5; i++) text += "  error: " + r.error_samples[i].first + ": " + r.error_samples[i].second + "\n";
     if (!find_tools().ffmpeg.size()) text += "  note: ffmpeg not found (next to kairophoto, in its ffmpeg folder or on PATH): videos are listed without details\n";
+    // the second look (faces, what the pictures show, search): from the thumbnails, resumable
+    if (!r.stopped && !a.has("no-ai")) {
+        AiOptions ao;
+        ao.threads = o.threads;
+        ao.stop = &g_stop;
+        AiReport ar = ai_pass(lib, ao, [&](const AiProgress& p) {
+            if (!quiet) std::fprintf(stderr, "\rlooking (AI): %lld / %lld (%.1f a second)   ", (long long)p.done, (long long)p.todo, p.seconds > 0 ? p.done / p.seconds : 0.0);
+        });
+        if (!quiet && ar.todo) std::fprintf(stderr, "\n");
+        v.set("ai", ai_json(ar));
+        text += ai_text(ar);
+        if (ar.stopped) v.set("ok", false);
+    }
     emit(v, text);
     return r.stopped ? 1 : 0;
+}
+
+int cmd_ai(int argc, char** argv) {
+    Args a = parse(argc, argv, {"threads", "device"}, {"quiet"});
+    Library lib = open_library(a);
+    AiOptions ao;
+    ao.threads = int(a.num("threads", 0));
+    ao.device = a.get("device");
+    ao.stop = &g_stop;
+    platform::on_interrupt([] { g_stop = true; std::fprintf(stderr, "\nstopping: what is done is kept; run it again to go on\n"); });
+    const bool quiet = a.has("quiet");
+    AiReport r = ai_pass(lib, ao, [&](const AiProgress& p) {
+        if (!quiet) std::fprintf(stderr, "\rlooking (AI): %lld / %lld (%.1f a second), %lld errors   ", (long long)p.done, (long long)p.todo, p.seconds > 0 ? p.done / p.seconds : 0.0, (long long)p.errors);
+    });
+    if (!quiet && r.todo) std::fprintf(stderr, "\n");
+    if (!r.available) throw std::runtime_error("no AI: " + r.why_not);
+    emit(ai_json(r), ai_text(r));
+    return r.stopped ? 1 : 0;
+}
+
+int cmd_search(int argc, char** argv) {
+    Args a = parse(argc, argv, {"limit", "category", "kind", "flag", "from", "to"}, {});
+    if (a.pos.empty()) throw Usage("what to look for? kairophoto search \"海边的日落\"");
+    std::string text;
+    for (auto& p : a.pos) text += (text.empty() ? "" : " ") + p;
+    Library lib = open_library(a);
+    AiReport st = ai_status(lib);
+    if (!st.available) throw std::runtime_error("no AI: " + st.why_not);
+    Value f = Value::object();
+    for (const char* k : {"category", "kind", "flag", "from", "to"}) if (a.has(k)) f.set(k, a.get(k));
+    Value r = lib.search(text_embedding(lib, text), f, int(a.num("limit", 30)));
+    r.set("text", text);
+    std::string t;
+    for (auto& x : r["files"].items()) {
+        char line[96];
+        snprintf(line, sizeof line, "%8lld  %.3f  %-19s  ", (long long)x["id"].integer(), x["score"].num(), x["taken"].str().c_str());
+        t += line + x["path"].str() + "\n";
+    }
+    t += std::to_string(r["files"].size()) + " best of " + std::to_string(r["searched"].integer()) + " pictures for \"" + text + "\"\n";
+    emit(r, t);
+    return 0;
 }
 
 int cmd_status(int argc, char** argv) {
@@ -124,6 +194,12 @@ int cmd_status(int argc, char** argv) {
     for (auto& c : s["flags"].members()) t += c.first + " " + std::to_string(c.second.integer()) + "  ";
     t += "\nerrors " + std::to_string(s["errors"]["count"].integer()) + ", gone " + std::to_string(s["missing"]["count"].integer()) + ", in the trash " +
          std::to_string(s["trashed"]["count"].integer()) + "\n";
+    {
+        AiReport ar = ai_status(lib);
+        const int64_t done = lib.ai_done();
+        s.set("ai", Value::object({{"available", ar.available}, {"looked_at", done}, {"device", ar.device}}));
+        t += "AI: " + (ar.available ? std::to_string(done) + " of " + std::to_string(s["all"]["count"].integer()) + " looked at (" + ar.device + ")" : "not used (" + ar.why_not + ")") + "\n";
+    }
     t += "trash folder: " + (s["trash_dir"].str().empty() ? std::string("(not set: kairophoto config trash <folder>)") : s["trash_dir"].str()) + "\nroots:";
     for (auto& r : s["roots"].items()) t += " " + r.str();
     emit(s, t + "\n");
@@ -190,6 +266,16 @@ int cmd_explain(int argc, char** argv) {
         else snprintf(b, sizeof b, "%s", k.c_str());
         why.push(std::string(b));
     }
+    if (f.has("faces")) {
+        char b[120];
+        snprintf(b, sizeof b, "faces: %lld (the largest covers %.1f%% of the picture)", (long long)f["faces"].integer(), f["face_area"].num() * 100);
+        why.push(std::string(b));
+    }
+    if (f.has("labels")) {
+        std::string l = "what it shows (CLIP):";
+        for (auto& m : f["labels"].members()) { char b[48]; snprintf(b, sizeof b, " %s %.0f%%", m.first.c_str(), m.second.num() * 100); l += b; }
+        why.push(l);
+    }
     f.set("why", why);
     std::string t = f["path"].str() + "\n  category: " + f["category"].str() + ", taken " + f["taken"].str() + ", " + std::to_string(f["width"].integer()) + "x" +
                     std::to_string(f["height"].integer()) + ", " + gb(f["size"].integer()) + "\n";
@@ -240,12 +326,19 @@ int cmd_config(int argc, char** argv) {
         emit(Value::object({{"trash_dir", dir}}), "trash folder: " + dir + "\n");
         return 0;
     }
+    if (a.pos.size() == 2 && a.pos[0] == "device") {
+        const std::string d = a.pos[1];
+        if (d != "CPU" && d != "GPU" && d != "NPU" && d != "AUTO") throw Usage("device: CPU, GPU (Intel graphics), NPU or AUTO");
+        lib.set_setting("ai_device", d);
+        emit(Value::object({{"ai_device", d}}), "AI device: " + d + "\n");
+        return 0;
+    }
     if (a.pos.empty() || (a.pos.size() == 1 && a.pos[0] == "show")) {
-        Value v = Value::object({{"catalogue", lib.data()}, {"trash_dir", lib.setting("trash_dir")}});
+        Value v = Value::object({{"catalogue", lib.data()}, {"trash_dir", lib.setting("trash_dir")}, {"ai_device", lib.setting("ai_device", "CPU")}});
         emit(v, "catalogue: " + lib.data() + "\ntrash folder: " + (lib.setting("trash_dir").empty() ? "(not set)" : lib.setting("trash_dir")) + "\n");
         return 0;
     }
-    throw Usage("kairophoto config trash <folder> | kairophoto config show");
+    throw Usage("kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO | config show");
 }
 
 int cmd_serve(int argc, char** argv) {
@@ -272,22 +365,32 @@ int cmd_doctor(int argc, char** argv) {
     const Tools tl = find_tools();
     add("ffmpeg", !tl.ffmpeg.empty(), tl.ffmpeg.empty() ? "not found: videos (and gif, bmp, tiff) are listed without details" : tl.ffmpeg);
     add("ffprobe", !tl.ffprobe.empty(), tl.ffprobe.empty() ? "not found" : tl.ffprobe);
+    try {
+        Library lib = open_library(a);
+        AiReport ar = ai_status(lib);
+        add("AI (OpenVINO " + (ar.runtime.empty() ? std::string("not in this build") : ar.runtime) + ")", ar.available,
+            ar.available ? "models " + ar.models + ", device " + ar.device : ar.why_not);
+    } catch (const std::exception& e) { add("AI", false, e.what()); }
     emit(Value::object({{"ok", all}, {"checks", checks}}), t);
     return all ? 0 : 1;
 }
 
 struct Command { const char* name; const char* summary; const char* usage; };
 const Command kCommands[] = {
-    {"scan", "scan folders into the catalogue (only new and changed files; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--quiet] [--json]"},
+    {"scan", "scan folders into the catalogue (only new and changed files; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--no-ai] [--quiet] [--json]"},
     {"status", "what the catalogue holds: counts, groups, flags, the trash folder", "kairophoto status [--json]"},
-    {"query", "list files", "kairophoto query [--category photo|video|screenshot|selfie] [--kind photo|video] [--flag blurry|dark|overexposed|tiny|short_video|no_date]\n"
+    {"ai", "look at the pictures with neural networks (faces, people, landscape, document, food, pet; search); scan does it too",
+     "kairophoto ai [--threads N] [--device CPU|GPU|NPU|AUTO] [--quiet] [--json]"},
+    {"search", "find pictures by what they show, in Chinese or English", "kairophoto search <text> [--limit 30] [--category ...] [--kind photo|video] [--from DATE] [--to DATE] [--json]"},
+    {"query", "list files", "kairophoto query [--category photo|video|screenshot|selfie|people|landscape|document|food|pet|saved] [--kind photo|video]\n"
+                           "                 [--flag blurry|dark|overexposed|tiny|short_video|no_date|no_camera|people|landscape|document|food|pet]\n"
                            "                 [--suggest] [--grouped] [--group ID] [--q TEXT] [--from 2024-01-01] [--to 2025-01-01]\n"
                            "                 [--sort taken|size|path|group] [--status ok|trashed|missing|error|all] [--limit N] [--offset N] [--json]"},
     {"dupes", "duplicate groups (exact copies, near duplicates) and the one to keep in each", "kairophoto dupes [--kind exact|similar] [--limit N] [--offset N] [--json]"},
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
     {"restore", "move files back from the trash folder", "kairophoto restore <id>... [--dry-run] [--json]"},
-    {"config", "settings: the trash folder", "kairophoto config trash <folder> | config show [--json]"},
+    {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO | config show [--json]"},
     {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0]"},
     {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
 };
@@ -322,6 +425,8 @@ int main(int argc, char** argv) {
         const std::string n = cmd->name;
         if (n == "scan") return cmd_scan(argc, argv);
         if (n == "status") return cmd_status(argc, argv);
+        if (n == "ai") return cmd_ai(argc, argv);
+        if (n == "search") return cmd_search(argc, argv);
         if (n == "query") return cmd_query(argc, argv);
         if (n == "dupes") return cmd_dupes(argc, argv);
         if (n == "explain") return cmd_explain(argc, argv);

@@ -1,0 +1,203 @@
+// ai_pass.cpp — faces, zero-shot labels and CLIP embeddings for every catalogued file, from its thumbnail.
+#include "core/ai_pass.hpp"
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <webp/decode.h>
+#include "ai/net.hpp"
+#include "ai/vision.hpp"
+#include "platform/platform.hpp"
+
+namespace kp {
+using json::Value;
+using Clock = std::chrono::steady_clock;
+static double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+
+// What a picture may show: each label is the sum of its prompts' shares of a softmax over all prompts (CLIP's scale 100).
+// Chinese prompts: the model was trained on Chinese captions.
+struct Label { const char* name; uint32_t flag; std::vector<const char*> prompts; double min; };
+static const std::vector<Label>& labels() {
+    static const std::vector<Label> l = {
+        {"people", kPeople, {"一张人物照片", "几个人的合影", "一个人的照片", "孩子的照片"}, 0.5},
+        {"landscape", kLandscape, {"一张风景照片", "山川湖海的自然风光", "城市的街景和建筑", "天空和云", "海边的风景"}, 0.5},
+        {"document", kDocument, {"一份文件或纸张", "收据或发票", "书页上的文字", "白板或黑板上的字", "表格或说明书"}, 0.5},
+        {"food", kFood, {"一张美食照片", "一盘菜", "饮料或甜点", "餐桌上的食物"}, 0.5},
+        {"pet", kPet, {"一只猫", "一只狗", "宠物"}, 0.5},
+        // labels that set nothing: they take the share of pictures that are none of the above (without them, a picture
+        // that is like nothing in the list goes to "people": seen with drawings, yards, garages)
+        {"screen", 0, {"手机屏幕截图", "电脑屏幕"}, 1.1},
+        {"object", 0, {"一件物品的特写", "室内的家具和房间", "工具和零件", "车辆", "纸箱和包装"}, 1.1},
+        {"art", 0, {"动漫或卡通插画", "一幅画", "贴纸或卡片上的图案"}, 1.1},
+        {"place", 0, {"地面或路面", "院子和围栏", "车库的天花板", "一面墙"}, 1.1},
+    };
+    return l;
+}
+
+namespace {
+struct Engine {
+    std::unique_ptr<ai::Clip> clip;
+    std::unique_ptr<ai::FaceDetector> faces;
+    std::string models, device;
+};
+std::mutex g_engine_mu;
+std::unique_ptr<Engine> g_engine;
+
+std::string device_of(Library& lib, const std::string& asked) { return !asked.empty() ? asked : lib.setting("ai_device", "CPU"); }
+
+Engine& engine(Library& lib, const std::string& device) {
+    std::lock_guard<std::mutex> l(g_engine_mu);
+    if (g_engine && g_engine->device == device) return *g_engine;
+    if (!ai::available()) throw std::runtime_error("this build of kairophoto has no OpenVINO");
+    const std::string models = ai::find_models(lib.data());
+    if (models.empty()) throw std::runtime_error("no models: a models folder (clip, face) next to kairophoto, in the catalogue's folder, or $KAIROPHOTO_MODELS");
+    auto e = std::make_unique<Engine>();
+    const std::string cache = lib.data() + "\\ovcache";
+    platform::make_dirs(cache);
+    e->clip = std::make_unique<ai::Clip>(models + "\\clip", device, cache);
+    e->faces = std::make_unique<ai::FaceDetector>(models + "\\face\\face-detection-retail-0004.xml", device, cache);
+    e->models = models;
+    e->device = device;
+    g_engine = std::move(e);
+    return *g_engine;
+}
+
+bool read_thumb(Library& lib, const std::string& key, Image& img, std::string& error) {
+    std::string bytes;
+    if (!platform::read_file(lib.thumb_path(key), bytes, error)) return false;
+    int w = 0, h = 0;
+    uint8_t* p = WebPDecodeRGB(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), &w, &h);
+    if (!p) { error = "cannot decode the thumbnail"; return false; }
+    img.w = w; img.h = h;
+    img.rgb.assign(p, p + size_t(w) * h * 3);
+    WebPFree(p);
+    return true;
+}
+
+// 4-byte scale, then each number as a signed byte of (value / scale)
+std::string pack(const std::vector<float>& v) {
+    float m = 1e-9f;
+    for (float x : v) m = std::max(m, std::fabs(x));
+    const float scale = m / 127;
+    std::string s(4 + v.size(), '\0');
+    std::memcpy(s.data(), &scale, 4);
+    for (size_t i = 0; i < v.size(); i++) s[4 + i] = char(int8_t(std::lround(v[i] / scale)));
+    return s;
+}
+}  // namespace
+
+AiReport ai_status(Library& lib) {
+    AiReport r;
+    r.runtime = ai::runtime_version();
+    r.device = device_of(lib, "");
+    r.models = ai::available() ? ai::find_models(lib.data()) : "";
+    r.available = ai::available() && !r.models.empty();
+    if (!ai::available()) r.why_not = "this build has no OpenVINO";
+    else if (r.models.empty()) r.why_not = "no models folder (clip, face) next to kairophoto, in the catalogue's folder, or at $KAIROPHOTO_MODELS";
+    return r;
+}
+
+std::vector<float> text_embedding(Library& lib, const std::string& text) { return engine(lib, device_of(lib, "")).clip->text(text); }
+
+AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(const AiProgress&)>& progress) {
+    AiReport rep = ai_status(lib);
+    const auto t0 = Clock::now();
+    if (!rep.available) return rep;
+    rep.device = device_of(lib, opt.device);
+    std::vector<AiTodo> todo = lib.ai_todo();
+    rep.todo = int64_t(todo.size());
+    if (todo.empty()) return rep;
+    Engine& eng = engine(lib, rep.device);
+    // the prompts' embeddings, once
+    struct P { size_t label; std::vector<float> e; };
+    std::vector<P> prompts;
+    for (size_t i = 0; i < labels().size(); i++) for (const char* p : labels()[i].prompts) prompts.push_back({i, eng.clip->text(p)});
+    rep.load_seconds = since(t0);
+
+    const int threads = opt.threads > 0 ? opt.threads : int(std::max(1u, std::thread::hardware_concurrency()));
+    std::mutex mu;
+    std::deque<AiInfo> done;
+    std::atomic<size_t> next{0};
+    std::atomic<int> running{threads};
+    auto worker = [&] {
+        for (;;) {
+            if (opt.stop && opt.stop->load()) break;
+            const size_t k = next++;
+            if (k >= todo.size()) break;
+            const AiTodo& t = todo[k];
+            AiInfo a;
+            a.id = t.id;
+            a.flags = t.flags & ~kAiFlags;
+            try {
+                Image img;
+                std::string err;
+                if (!read_thumb(lib, t.thumb, img, err)) throw std::runtime_error(err);
+                const ai::Faces f = eng.faces->detect(img);
+                a.faces = f.count;
+                a.face_area = f.largest;
+                const std::vector<float> e = eng.clip->image(img);
+                a.embedding = pack(e);
+                // softmax over the prompts, summed per label
+                std::vector<double> logit(prompts.size()), share(labels().size(), 0.0);
+                double mx = -1e9, sum = 0;
+                for (size_t i = 0; i < prompts.size(); i++) {
+                    double d = 0;
+                    for (int j = 0; j < ai::kEmbedDim; j++) d += double(e[size_t(j)]) * prompts[i].e[size_t(j)];
+                    logit[i] = 100.0 * d;
+                    mx = std::max(mx, logit[i]);
+                }
+                for (auto& x : logit) { x = std::exp(x - mx); sum += x; }
+                for (size_t i = 0; i < prompts.size(); i++) share[prompts[i].label] += logit[i] / sum;
+                Value lj = Value::object();
+                for (size_t i = 0; i < labels().size(); i++) {
+                    char b[16];
+                    snprintf(b, sizeof b, "%.3f", share[i]);
+                    lj.set(labels()[i].name, std::atof(b));
+                    if (labels()[i].flag && share[i] >= labels()[i].min) a.flags |= labels()[i].flag;
+                }
+                // people: a face that CLIP does not contradict (the detector also finds faces in machinery and drawings),
+                // or CLIP alone (people seen from behind or afar)
+                if (f.count > 0 && f.largest >= 0.002 && share[0] >= 0.2) a.flags |= kPeople;
+                a.labels = lj.dump();
+            } catch (const std::exception& ex) {
+                a.error = ex.what();
+                a.labels = "{}";
+            }
+            a.category = category_of(a.flags, t.kind);
+            std::lock_guard<std::mutex> l(mu);
+            done.push_back(std::move(a));
+        }
+        running--;
+    };
+    std::vector<std::thread> pool;
+    for (int i = 0; i < threads; i++) pool.emplace_back(worker);
+    AiProgress pr;
+    pr.todo = rep.todo;
+    auto last = Clock::now();
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::vector<AiInfo> batch;
+        {
+            std::lock_guard<std::mutex> l(mu);
+            while (!done.empty()) { batch.push_back(std::move(done.front())); done.pop_front(); }
+        }
+        for (auto& a : batch) { rep.done++; if (!a.error.empty()) rep.errors++; }
+        lib.save_ai(batch);
+        pr.done = rep.done; pr.errors = rep.errors; pr.seconds = since(t0);
+        if (progress && since(last) > 0.5) { last = Clock::now(); progress(pr); }
+        if (running == 0) {
+            std::lock_guard<std::mutex> l(mu);
+            if (done.empty()) break;
+        }
+    }
+    for (auto& t : pool) t.join();
+    rep.stopped = opt.stop && opt.stop->load() && rep.done < rep.todo;
+    rep.groups = lib.regroup();
+    rep.seconds = since(t0);
+    if (progress) { pr.seconds = rep.seconds; progress(pr); }
+    return rep;
+}
+
+}  // namespace kp

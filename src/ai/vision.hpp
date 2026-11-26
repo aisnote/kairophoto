@@ -1,0 +1,60 @@
+// vision.hpp — what the networks tell about a picture: a CLIP embedding (what it shows, comparable with text), faces.
+#pragma once
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "ai/net.hpp"
+#include "core/image.hpp"
+
+namespace kp::ai {
+
+constexpr int kEmbedDim = 512;
+
+// The BERT word-piece tokenizer of Chinese-CLIP (vocab.txt): Chinese characters one by one, other words in pieces.
+class Tokenizer {
+  public:
+    explicit Tokenizer(const std::string& vocab_path);
+    // [CLS] tokens [SEP], padded with 0 to `context`; mask 1 where there is a token
+    void encode(const std::string& text, int context, std::vector<int64_t>& ids, std::vector<int64_t>& mask) const;
+  private:
+    std::unordered_map<std::string, int64_t> vocab_;
+    int64_t cls_ = 101, sep_ = 102, unk_ = 100;
+};
+
+// Chinese-CLIP ViT-B/16: pictures and texts in one space; cosine similarity says how well they match.
+class Clip {
+  public:
+    // dir: image.xml, text.xml, vocab.txt; each encoder is loaded on its first use (search needs only the text one)
+    Clip(const std::string& dir, const std::string& device, const std::string& cache);
+    std::vector<float> image(const Image& img);          // normalised, kEmbedDim
+    std::vector<float> text(const std::string& text);    // normalised, kEmbedDim
+    static constexpr int kContext = 52;
+  private:
+    std::unique_ptr<Net> image_, text_;
+    std::unique_ptr<Tokenizer> tok_;
+    std::string dir_, device_, cache_;
+    std::once_flag image_once_, text_once_;
+};
+
+struct Faces {
+    int count = 0;
+    double largest = 0;                                  // the largest face's share of the picture's area
+};
+
+// face-detection-retail-0004 (Open Model Zoo): faces of 30 px and more at 300 x 300
+class FaceDetector {
+  public:
+    FaceDetector(const std::string& xml, const std::string& device, const std::string& cache);
+    Faces detect(const Image& img, float min_confidence = 0.6f);
+  private:
+    std::unique_ptr<Net> net_;
+};
+
+// Where the models are: $KAIROPHOTO_MODELS, a models folder next to the program, or in the catalogue's folder. "" if none.
+std::string find_models(const std::string& data_dir);
+
+Image resize_exact(const Image& src, int w, int h);      // bilinear, either way
+
+}  // namespace kp::ai

@@ -19,7 +19,10 @@ kairophoto explain 123                        # 某个文件为什么被这样�
 kairophoto trash 123 456 --dry-run            # 先预览，再去掉 --dry-run 真正移动
 kairophoto trash --suggested --dry-run        # 所有建议删除的；确认后加 --yes
 kairophoto restore 123                        # 从回收站放回原处
-kairophoto doctor                             # 检查目录库、回收站目录、ffmpeg
+kairophoto doctor                             # 检查目录库、回收站目录、ffmpeg、AI
+kairophoto search 海边的日落                   # 按画面内容搜索（中文或英文）
+kairophoto ai                                 # 只做 AI 分析（scan 默认扫完就接着做；可中断，再运行接着做）
+kairophoto config device GPU                  # AI 用哪个设备：CPU（默认）、GPU（Intel 显卡）、NPU、AUTO
 ```
 
 每个命令都支持 `--json`（stdout 输出一个 JSON 文档）和 `--data <目录>`（目录库位置，默认 `%LOCALAPPDATA%\KairoPhoto`）。
@@ -40,6 +43,17 @@ kairophoto doctor                             # 检查目录库、回收站目�
 | 模糊 | 320 像素下最清晰的那些 32×32 块的拉普拉斯方差低于 450（iPhone 照片中位数约 2700） |
 | 过暗 / 过曝 / 小图 / 短视频 | 亮度、过曝像素比例、长边 < 640、视频 < 1.5 秒 |
 | 建议删除 | 每组里不保留的；又暗又糊的；非常模糊的；不到 1.5 秒的视频 |
+| 人物 | 人脸检测（face-detection-retail-0004）找到人脸且 CLIP 不反对，或 CLIP 认为是人物（背影、远处的人） |
+| 风景 / 文档 / 美食 / 宠物 | Chinese-CLIP ViT-B/16 零样本分类：和一组中文描述比较，属于这一类的概率 ≥ 50% |
+| 按画面搜索 | 文字和每张图的 CLIP 向量的余弦相似度，最相近的在前 |
+
+## AI（OpenVINO）
+
+AI 分析只读目录库里的缩略图，不碰原文件。模型放在 kairophoto 旁边的 `models\`（或目录库目录里，或 `KAIROPHOTO_MODELS`）：
+`clip\`（image.xml、text.xml、vocab.txt）和 `face\`。`tools/export_models.py` 生成它们（需要 torch、transformers、openvino、nncf）。
+
+速度（Xeon E5-1650 v4，6 核，CPU）：CLIP 图像编码约每秒 10 张（ViT-B/16 在这颗 CPU 上的上限：INT8 量化不更快，打开超线程 +17%），
+人脸检测每秒 260 张；10 万张约 3 小时，在后台做，扫描完就可以先看重复、截图、模糊。新 CPU（VNNI/AMX）或 Intel 显卡、NPU 快很多。
 
 文件格式按文件头判断，不只看扩展名（手机常把 HEIC 存成 .jpg）。
 
@@ -47,11 +61,13 @@ kairophoto doctor                             # 检查目录库、回收站目�
 
 ```
 pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,sqlite3,libjpeg-turbo,libpng,libwebp,libheif,xxhash}
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKAIROPHOTO_OPENVINO_DIR=<openvino_toolkit_windows_2026.4.1>/runtime
 cmake --build build
 build/kp_tests.exe                # 测试
 build/kp_tests.exe --bench 100000 # 10 万条记录下目录库各操作的耗时
+build/kp_tests.exe --clip <models> # C++ 的分词和编码器对照 Python 的参考结果，以及推理速度
 ```
 
-第三方：cpp-httplib（MIT）、TinyEXIF（BSD-2）在 `third_party/`；SQLite、libjpeg-turbo、libpng、libwebp、libheif + libde265。
+第三方：cpp-httplib（MIT）、TinyEXIF（BSD-2）在 `third_party/`；SQLite、libjpeg-turbo、libpng、libwebp、libheif + libde265；
+OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、face-detection-retail-0004（Apache 2.0）。
 发布前要自己编一个只带 libde265 解码的 libheif（MSYS2 的 libheif 链接了 GPL 的 x265）。

@@ -21,16 +21,21 @@ move; never pass `--yes` to `trash --suggested` without the user's go-ahead.
 | `restore <id>... [--dry-run]` | `{results[{id, ok, path, from, error}], dry_run}` |
 | `config trash <folder>` / `config show` | `{trash_dir}` / `{catalogue, trash_dir}` |
 | `doctor` | `{ok, checks[{check, ok, detail}]}` |
+| `search <text> [--limit N] [filters]` | `{text, searched, files[... score]}`: pictures by what they show (Chinese or English), best first |
+| `ai [--threads N] [--device CPU\|GPU\|NPU\|AUTO]` | `{available, todo, done, errors, seconds, device, models}`; `scan` runs it too (unless `--no-ai`) and reports it as `ai` |
+| `config device CPU\|GPU\|NPU\|AUTO` | `{ai_device}` |
 | `serve [--port 8642]` | not JSON: runs the web page and prints its addresses (with the access token) |
 
-`query` filters: `--category photo|video|screenshot|selfie|saved`, `--kind photo|video`,
-`--flag screenshot|selfie|blurry|dark|overexposed|tiny|short_video|no_date|no_camera`, `--suggest` (suggested for
+`query` filters: `--category photo|video|screenshot|selfie|people|landscape|document|food|pet|saved`, `--kind photo|video`,
+`--flag screenshot|selfie|blurry|dark|overexposed|tiny|short_video|no_date|no_camera|people|landscape|document|food|pet`, `--suggest` (suggested for
 deletion), `--grouped`, `--group <id>`, `--q <text>` (path, camera, lens), `--from 2024-01-01 --to 2025-01-01` (taken
 time, local), `--sort taken|size|path|group`, `--status ok|trashed|missing|error|all`, `--limit N` (up to 5000),
 `--offset N`.
 
 A file: `{id, path, rel, kind, ext, size, width, height, duration?, taken, lat?, lon?, make?, model?, lens?, flags[],
-category, group?, group_kind?, best?, suggest_delete, reason?, sharpness, brightness, status, error?, trash_path?}`.
+category, group?, group_kind?, best?, suggest_delete, reason?, sharpness, brightness, status, error?, trash_path?,
+faces?, face_area?, labels?}`. `labels`: what CLIP sees, as shares (people, landscape, document, food, pet, screen, object,
+art, place); `faces`, `labels` and the categories people/landscape/document/food/pet exist once the AI pass has run.
 `reason` says why a file is suggested for deletion ("nearly the same as …", "an exact copy of …", "very blurry", …).
 
 ## A clean-up, step by step

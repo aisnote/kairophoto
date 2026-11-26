@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "platform/platform.hpp"
 
@@ -93,7 +94,23 @@ int serve(Library& lib, const ServeOptions& opt) {
         res.set_header("Cache-Control", "no-store");
         res.set_content(kIndexHtml, "text/html; charset=utf-8");
     });
-    svr.Get("/api/stats", [&](const httplib::Request&, httplib::Response& res) { send_json(res, lib.stats()); });
+    const bool ai_on = ai_status(lib).available;
+    svr.Get("/api/stats", [&](const httplib::Request&, httplib::Response& res) {
+        Value s = lib.stats();
+        s.set("ai", Value::object({{"available", ai_on}, {"looked_at", lib.ai_done()}}));
+        send_json(res, s);
+    });
+    // search by description: the text through CLIP's text encoder, then the nearest pictures
+    svr.Get("/api/search", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!ai_on) { send_json(res, Value::object({{"error", "no AI: search by description needs OpenVINO and the models"}}), 400); return; }
+        try {
+            Value f = Value::object();
+            for (const char* k : {"category", "kind", "flag", "from", "to", "status"}) if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
+            for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
+            const int limit = req.has_param("limit") ? std::clamp(std::atoi(req.get_param_value("limit").c_str()), 1, 1000) : 300;
+            send_json(res, lib.search(text_embedding(lib, req.get_param_value("text")), f, limit));
+        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 500); }
+    });
     svr.Get("/api/files", [&](const httplib::Request& req, httplib::Response& res) {
         Value f = Value::object();
         for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status"}) if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));

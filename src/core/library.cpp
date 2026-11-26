@@ -1,6 +1,8 @@
 // library.cpp — the catalogue's database: schema, saving scan results, queries, the trash.
 #include "core/library.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <map>
 #include <set>
 #include "platform/platform.hpp"
@@ -40,7 +42,31 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     if (!platform::make_dirs(data_)) throw DbError("cannot make the data folder " + data_);
     db_ = std::make_unique<Db>(data_ + "\\library.db");
     db_->exec(kSchema);
+    // added after the first version: columns of the AI pass
+    add_column("files", "faces", "INTEGER");
+    add_column("files", "face_area", "REAL");
+    add_column("files", "emb", "BLOB");
+    add_column("files", "ai_labels", "TEXT");
+    add_column("files", "ai_version", "INTEGER");
     if (setting("schema").empty()) set_setting("schema", "1");
+}
+
+void Library::add_column(const char* table, const char* column, const char* type) {
+    auto s = db_->prepare((std::string("PRAGMA table_info(") + table + ")").c_str());
+    while (s.step()) if (s.text(1) == column) return;
+    db_->exec((std::string("ALTER TABLE ") + table + " ADD COLUMN " + column + " " + type).c_str());
+}
+
+std::string category_of(uint32_t f, const std::string& kind) {
+    if (f & kScreenshot) return "screenshot";
+    if (f & kSelfie) return "selfie";
+    if (f & kPeople) return "people";
+    if (f & kDocument) return "document";
+    if (f & kFood) return "food";
+    if (f & kPet) return "pet";
+    if (f & kLandscape) return "landscape";
+    if (f & kNoCamera) return "saved";
+    return kind;
 }
 
 std::string Library::thumb_path(const std::string& key) const { return data_ + "\\thumbs\\" + shard(key) + "\\" + key + ".webp"; }
@@ -93,7 +119,8 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
   lens=excluded.lens, software=excluded.software, phash=excluded.phash, dhash=excluded.dhash, sharpness=excluded.sharpness,
   brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
   category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
-  seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL
+  seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL,
+  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL
 )SQL");
     const int64_t now = platform::now_ms();
     for (auto& f : batch) {
@@ -109,6 +136,96 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
         s.run();
     }
     t.commit();
+    emb_gen_++;
+}
+
+std::vector<AiTodo> Library::ai_todo() {
+    std::lock_guard<std::mutex> l(mu_);
+    std::vector<AiTodo> out;
+    auto s = db_->prepare("SELECT id, thumb, kind, flags FROM files WHERE status='ok' AND thumb<>'' AND (ai_version IS NULL OR ai_version<?) ORDER BY id");
+    s.bind(1, int64_t(kAiVersion));
+    while (s.step()) out.push_back(AiTodo{s.i64(0), s.text(1), s.text(2), uint32_t(s.i64(3))});
+    return out;
+}
+
+void Library::save_ai(const std::vector<AiInfo>& batch) {
+    if (batch.empty()) return;
+    std::lock_guard<std::mutex> l(mu_);
+    Transaction t(*db_);
+    auto s = db_->prepare("UPDATE files SET faces=?, face_area=?, emb=?, ai_labels=?, flags=?, category=?, ai_version=? WHERE id=?");
+    for (auto& a : batch) {
+        s.bind(1, int64_t(a.faces)); s.bind(2, a.face_area);
+        if (a.embedding.empty()) s.bind_null(3); else s.bind_blob(3, a.embedding);
+        s.bind(4, a.labels); s.bind(5, int64_t(a.flags)); s.bind(6, a.category); s.bind(7, int64_t(kAiVersion)); s.bind(8, a.id);
+        s.run();
+    }
+    t.commit();
+    emb_gen_++;
+}
+
+int64_t Library::ai_done() {
+    std::lock_guard<std::mutex> l(mu_);
+    auto s = db_->prepare("SELECT COUNT(*) FROM files WHERE status='ok' AND emb IS NOT NULL");
+    s.step();
+    return s.i64(0);
+}
+
+Value Library::search(const std::vector<float>& q, const Value& filter, int limit) {
+    std::vector<std::pair<float, int64_t>> scored;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (embs_gen_ != emb_gen_) {
+            embs_.clear();
+            auto s = db_->prepare("SELECT id, emb FROM files WHERE status='ok' AND emb IS NOT NULL");
+            while (s.step()) {
+                const std::string b = s.blob(1);
+                if (b.size() != 4 + 512) continue;
+                Emb e;
+                e.id = s.i64(0);
+                std::memcpy(&e.scale, b.data(), 4);
+                e.v.assign(reinterpret_cast<const int8_t*>(b.data()) + 4, reinterpret_cast<const int8_t*>(b.data()) + 4 + 512);
+                embs_.push_back(std::move(e));
+            }
+            embs_gen_ = emb_gen_;
+        }
+        // the query in the same 8-bit form; the dot product then in integers
+        float qmax = 1e-9f;
+        for (float x : q) qmax = std::max(qmax, std::fabs(x));
+        int8_t qi[512];
+        for (int i = 0; i < 512; i++) qi[i] = int8_t(std::lround(q[size_t(i)] / qmax * 127));
+        const float qscale = qmax / 127;
+        scored.reserve(embs_.size());
+        for (auto& e : embs_) {
+            int32_t dot = 0;
+            for (int i = 0; i < 512; i++) dot += int32_t(e.v[size_t(i)]) * qi[i];
+            scored.push_back({float(dot) * e.scale * qscale, e.id});
+        }
+    }
+    const size_t keep = std::min(scored.size(), size_t(std::max(limit * 4, 400)));    // room for the filter
+    std::partial_sort(scored.begin(), scored.begin() + long(keep), scored.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    scored.resize(keep);
+    Value ids = Value::array();
+    for (auto& p : scored) ids.push(p.second);
+    Value f = filter.is_object() ? filter : Value::object();
+    f.set("ids", ids);
+    f.set("limit", int64_t(5000));
+    Value rows = query(f)["files"];
+    std::unordered_map<int64_t, Value> by;
+    for (auto& r : rows.items()) by[r["id"].integer()] = r;
+    Value files = Value::array();
+    // CLIP's scores sit close together (a match about 0.40 to 0.45, nothing in common about 0.3): past the first twelve,
+    // what falls more than 0.05 below the best one is left out (measured: 1 to 27 pictures kept for the queries tried)
+    const float floor = scored.empty() ? 0.f : scored.front().first - 0.05f;
+    for (auto& p : scored) {
+        if (p.first < floor && files.size() >= 12) break;
+        auto it = by.find(p.second);
+        if (it == by.end()) continue;
+        Value r = it->second;
+        r.set("score", double(p.first));
+        files.push(r);
+        if (int(files.size()) >= limit) break;
+    }
+    return Value::object({{"files", files}, {"searched", int64_t(embs_.size())}});
 }
 
 void Library::touch_seen(const std::vector<int64_t>& ids, int64_t scan_ms) {
@@ -135,7 +252,7 @@ json::Value flags_json(uint32_t flags) {
 }
 
 static const char* kColumns = "id,path,rel,kind,ext,size,width,height,duration,taken_text,lat,lon,make,model,lens,flags,category,group_id,group_kind,"
-                              "best,suggest,reason,sharpness,brightness,status,error,trash_path,thumb,hash,mtime,software";
+                              "best,suggest,reason,sharpness,brightness,status,error,trash_path,thumb,hash,mtime,software,faces,face_area,ai_labels";
 static Value row_json(Stmt& s) {
     Value o = Value::object();
     int c = 0;
@@ -158,6 +275,9 @@ static Value row_json(Stmt& s) {
     { std::string t = s.text(c++); if (!t.empty()) o.set("trash_path", t); }
     o.set("thumb", s.text(c++)); o.set("hash", s.text(c++)); o.set("mtime", s.i64(c++));
     { std::string v = s.text(c++); if (!v.empty()) o.set("software", v); }
+    if (!s.null(c)) { o.set("faces", s.i64(c)); o.set("face_area", s.f64(c + 1)); }
+    c += 2;
+    { std::string v = s.text(c++); if (!v.empty()) { try { o.set("labels", Value::parse(v)); } catch (...) {} } }
     return o;
 }
 

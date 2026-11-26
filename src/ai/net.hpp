@@ -1,0 +1,36 @@
+// net.hpp — one neural network compiled for this machine (OpenVINO, CPU unless asked otherwise), callable from any
+// thread: a pool of inference requests is shared by the callers. Built without OpenVINO (no KAIROPHOTO_OPENVINO_DIR),
+// available() is false and nothing else may be called.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace kp::ai {
+
+bool available();                         // this build has OpenVINO
+std::string runtime_version();            // "2026.4.1-..." or ""
+
+struct Tensor {
+    enum Type { F32, I64 } type = F32;
+    std::vector<int64_t> shape;
+    const void* data = nullptr;           // shape's product elements of `type`, kept alive by the caller during run()
+};
+
+class Net {
+  public:
+    // xml: the model (its .bin beside it). device: "CPU", "GPU", "NPU", "AUTO". cache: compiled models kept there ("" none).
+    Net(const std::string& xml, const std::string& device, const std::string& cache);
+    ~Net();
+    Net(const Net&) = delete;
+    Net& operator=(const Net&) = delete;
+    // Runs the network on `inputs` (in the model's input order); each output comes back as floats. Throws on error.
+    std::vector<std::vector<float>> run(const std::vector<Tensor>& inputs);
+    int requests() const;                 // inference requests in the pool (what the device runs best in parallel)
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+}  // namespace kp::ai

@@ -107,7 +107,7 @@ static void flags_and_category(FileInfo& f, const Features& ft, const std::strin
         if (std::max(f.width, f.height) > 0 && std::max(f.width, f.height) < kTinyLongBelow) f.flags |= kTiny;
     }
     if (f.kind == "video" && f.duration > 0 && f.duration < kShortVideoUnder) f.flags |= kShortVideo;
-    f.category = f.flags & kScreenshot ? "screenshot" : f.flags & kSelfie ? "selfie" : (f.flags & kNoCamera) ? "saved" : f.kind;
+    f.category = category_of(f.flags, f.kind);
 }
 
 static bool write_thumb(Library& lib, const std::string& key, const Image& small, std::string& error) {
@@ -116,7 +116,9 @@ static bool write_thumb(Library& lib, const std::string& key, const Image& small
     const std::string webp = encode_webp(resize_fit(small, kThumbLong), 72.f);
     const size_t cut = path.find_last_of('\\');
     platform::make_dirs(path.substr(0, cut));
-    return platform::write_file_atomic(path, webp.data(), webp.size(), error);
+    // two copies of one picture analysed at once write the same thumbnail: the rename of the second can fail while the
+    // first one lands; the thumbnail is there either way
+    return platform::write_file_atomic(path, webp.data(), webp.size(), error) || platform::exists(path);
 }
 
 // ---------------------------------------------------------------------------------------------------------- videos

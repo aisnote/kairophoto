@@ -14,6 +14,8 @@ namespace kp {
 
 // Raised when the analysis changes: files analysed by an older version are analysed again by the next scan.
 constexpr int kAnalysisVersion = 3;
+// Raised when the AI analysis changes (models, labels): files are looked at again by the next `ai` pass.
+constexpr int kAiVersion = 2;
 
 enum Flag : uint32_t {
     kScreenshot = 1u << 0,
@@ -28,11 +30,19 @@ enum Flag : uint32_t {
     kLandscape = 1u << 9,
     kDocument = 1u << 10,
     kNoCamera = 1u << 11,       // no camera in its metadata: saved from an app or the web, or edited
+    kFood = 1u << 12,
+    kPet = 1u << 13,
 };
+// the flags the AI pass sets (a scan leaves them as they are; the AI pass replaces them)
+constexpr uint32_t kAiFlags = kPeople | kLandscape | kDocument | kFood | kPet;
+// The one category a file is listed under, from its flags: screenshot, selfie, people, document, food, pet, landscape,
+// saved (no camera), else photo or video.
+std::string category_of(uint32_t flags, const std::string& kind);
 struct FlagName { uint32_t bit; const char* name; };
 inline const FlagName kFlagNames[] = {{kScreenshot, "screenshot"}, {kSelfie, "selfie"}, {kBlurry, "blurry"}, {kDark, "dark"}, {kOverexposed, "overexposed"},
                                       {kTiny, "tiny"}, {kShortVideo, "short_video"}, {kNoDate, "no_date"}, {kPeople, "people"},
-                                      {kLandscape, "landscape"}, {kDocument, "document"}, {kNoCamera, "no_camera"}};
+                                      {kLandscape, "landscape"}, {kDocument, "document"}, {kNoCamera, "no_camera"},
+                                      {kFood, "food"}, {kPet, "pet"}};
 
 // What one scan finds out about a file.
 struct FileInfo {
@@ -56,6 +66,19 @@ struct FileInfo {
     std::string status = "ok", error;                 // ok | error
 };
 
+// What the AI pass finds out about a file.
+struct AiInfo {
+    int64_t id = 0;
+    int faces = 0;
+    double face_area = 0;                             // the largest face's share of the picture
+    std::string embedding;                            // 4-byte float scale + 512 signed bytes (the CLIP embedding)
+    std::string labels;                               // JSON: {"people":0.71, "landscape":0.08, ...}
+    uint32_t flags = 0;                               // the whole flags after the pass
+    std::string category;
+    std::string error;
+};
+struct AiTodo { int64_t id; std::string thumb, kind; uint32_t flags; };
+
 struct GroupRow { int64_t id; std::string kind; std::vector<int64_t> files; int64_t best; };
 
 class Library {
@@ -75,6 +98,11 @@ class Library {
     std::unordered_map<std::string, Known> known(int64_t root_id);
 
     void save(const std::vector<FileInfo>& batch);          // one transaction
+    std::vector<AiTodo> ai_todo();                          // files the AI pass has not looked at (or did so with an older version)
+    void save_ai(const std::vector<AiInfo>& batch);
+    int64_t ai_done();                                      // files with an embedding
+    // files most like a CLIP embedding (text or picture): {files:[... "score"]}, best first; `filter` as for query()
+    json::Value search(const std::vector<float>& embedding, const json::Value& filter, int limit);
     void touch_seen(const std::vector<int64_t>& ids, int64_t scan_ms);
     int mark_missing(int64_t root_id, int64_t scan_ms);     // files of the root not seen by the scan that started at scan_ms
 
@@ -99,6 +127,11 @@ class Library {
     std::mutex& lock() { return mu_; }                      // one writer at a time inside this process
   private:
     std::string setting_unlocked(const std::string& key, const std::string& fallback = "");
+    void add_column(const char* table, const char* column, const char* type);
+    // the embeddings, kept in memory for search: rebuilt when emb_gen_ changes (every save)
+    struct Emb { int64_t id; float scale; std::vector<int8_t> v; };
+    std::vector<Emb> embs_;
+    int64_t emb_gen_ = 1, embs_gen_ = 0;
     std::string data_;
     std::unique_ptr<Db> db_;
     std::mutex mu_;
