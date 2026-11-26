@@ -5,7 +5,9 @@
   each giving the 512-number embedding (not normalised); their weights compressed to 8 bits (NNCF, no data needed).
   vocab.txt: the BERT word pieces of the tokenizer. reference.json: embeddings of a test picture and a few texts, to
   check the C++ side against (kp_tests --clip).
-- face/: face-detection-retail-0004 (Open Model Zoo, Apache 2.0), downloaded as it is.
+- face/: face-detection-retail-0004 (finds faces), landmarks-regression-retail-0009 (eyes, nose, mouth corners) and
+  face-reidentification-retail-0095 (who a face is) from the Open Model Zoo (Apache 2.0), downloaded as they are.
+- places.tsv is made by tools/make_places.py (GeoNames).
 
 Needs: torch (CPU), transformers, openvino, nncf, pillow.
 """
@@ -20,7 +22,8 @@ from transformers import ChineseCLIPModel, ChineseCLIPProcessor
 
 NAME = "OFA-Sys/chinese-clip-vit-base-patch16"
 CONTEXT = 52
-FACE = "https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1/face-detection-retail-0004/FP16/face-detection-retail-0004"
+OMZ = "https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1"
+FACE_MODELS = ("face-detection-retail-0004", "landmarks-regression-retail-0009", "face-reidentification-retail-0095")
 
 
 class ImageEncoder(torch.nn.Module):
@@ -76,8 +79,9 @@ def main(out):
     ref = {"context": CONTEXT, "image": ie.tolist(), "texts": texts, "text_ids": tok["input_ids"].tolist(), "text": te.tolist()}
     json.dump(ref, open(os.path.join(clip_dir, "reference.json"), "w", encoding="utf-8"), ensure_ascii=False)
 
-    for ext in ("xml", "bin"):
-        urllib.request.urlretrieve(f"{FACE}.{ext}", os.path.join(face_dir, f"face-detection-retail-0004.{ext}"))
+    for m in FACE_MODELS:
+        for ext in ("xml", "bin"):
+            urllib.request.urlretrieve(f"{OMZ}/{m}/FP16/{m}.{ext}", os.path.join(face_dir, f"{m}.{ext}"))
     print("models written to", out)
 
 

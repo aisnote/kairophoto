@@ -1,7 +1,7 @@
 # kairophoto
 
 扫描照片和视频文件夹，建一个目录库（SQLite + WebP 缩略图），找出重复照片、截图、自拍、非相机图片和拍坏的照片，
-在内网网页上浏览，把不要的移到你指定的回收站目录（可以恢复）。
+按人脸把照片归到每个人，按拍摄地点（离线反查城市）和事件整理，在内网网页上浏览，把不要的移到你指定的回收站目录（可以恢复）。
 
 **原始文件不会被修改。** 只有 `trash`（或网页上的"移到回收站"）会移动文件，并且只移到你设置的回收站目录，
 保留原来在扫描目录下的子路径；`restore` 把它们放回原处。
@@ -23,6 +23,12 @@ kairophoto doctor                             # 检查目录库、回收站目�
 kairophoto search 海边的日落                   # 按画面内容搜索（中文或英文）
 kairophoto ai                                 # 只做 AI 分析（scan 默认扫完就接着做；可中断，再运行接着做）
 kairophoto config device GPU                  # AI 用哪个设备：CPU（默认）、GPU（Intel 显卡）、NPU、AUTO
+kairophoto people                             # 人物：按人脸归好的每个人（出现在两张以上照片里的）
+kairophoto people name 12 妈妈                 # 给人物命名；people merge 12 34 合并；people hide 12 隐藏；people not <人脸编号> 去掉认错的脸
+kairophoto query --person 12                  # 某个人的照片
+kairophoto events                             # 事件：同一时间段、同一地点拍的照片（至少 3 张）
+kairophoto query --event 123 --sort oldest    # 一个事件里的照片，按先后
+kairophoto places                             # 拍摄地点；query --place 普莱森顿 / --country US
 ```
 
 每个命令都支持 `--json`（stdout 输出一个 JSON 文档）和 `--data <目录>`（目录库位置，默认 `%LOCALAPPDATA%\KairoPhoto`）。
@@ -46,14 +52,21 @@ kairophoto config device GPU                  # AI 用哪个设备：CPU（默�
 | 人物 | 人脸检测（face-detection-retail-0004）找到人脸且 CLIP 不反对，或 CLIP 认为是人物（背影、远处的人） |
 | 风景 / 文档 / 美食 / 宠物 | Chinese-CLIP ViT-B/16 零样本分类：和一组中文描述比较，属于这一类的概率 ≥ 50% |
 | 按画面搜索 | 文字和每张图的 CLIP 向量的余弦相似度，最相近的在前 |
+| 不算人物 | 动漫、卡通、画里的人物：CLIP 认为是插画的概率不低于人物的 |
+| 人物（同一个人） | 人物照片按约 1600 像素重新找人脸，按五个关键点对齐，face-reidentification-retail-0095 得到 256 维特征；每张脸归到最像的人（和此人平均脸的余弦 ≥ 0.50），否则成为新的人；平均脸相似度 ≥ 0.60 的两个人合并（两个都有名字的不合并）。在 LFW 的 1042 张（80 人 + 300 个干扰）上测：归到一起的脸 100% 正确，该在一起的 98.3% 在一起。你做的合并、"不是这个人"会被保留 |
+| 地点 | GPS 位置 50 公里内最近的城镇（GeoNames 1000 人以上的地方，约 17 万个，离线），中文名优先 |
+| 事件 | 相机照片按拍摄时间排列，间隔超过 6 小时、或换了地点且间隔超过 2 小时就分开；截图和非相机图片不算 |
 
 ## AI（OpenVINO）
 
 AI 分析只读目录库里的缩略图，不碰原文件。模型放在 kairophoto 旁边的 `models\`（或目录库目录里，或 `KAIROPHOTO_MODELS`）：
-`clip\`（image.xml、text.xml、vocab.txt）和 `face\`。`tools/export_models.py` 生成它们（需要 torch、transformers、openvino、nncf）。
+`clip\`（image.xml、text.xml、vocab.txt）、`face\`（三个 Open Model Zoo 模型）和 `places.tsv`。`tools/export_models.py` 生成前两个
+（需要 torch、transformers、openvino、nncf），`tools/make_places.py <geonames 目录> <models 目录> [OpenCC 的 TSCharacters.txt]` 生成地点表
+（GeoNames 的 cities1000.zip、admin1CodesASCII.txt、countryInfo.txt）。
 
 速度（Xeon E5-1650 v4，6 核，CPU）：CLIP 图像编码约每秒 10 张（ViT-B/16 在这颗 CPU 上的上限：INT8 量化不更快，打开超线程 +17%），
-人脸检测每秒 260 张；10 万张约 3 小时，在后台做，扫描完就可以先看重复、截图、模糊。新 CPU（VNNI/AMX）或 Intel 显卡、NPU 快很多。
+人脸检测每秒 260 张；10 万张约 3 小时，在后台做，扫描完就可以先看重复、截图、模糊。人脸特征（只对人物照片，要读原图）：
+LFW 的小图每秒 135 张，手机原图主要花在解码上。10 万条记录、3.3 万张脸：归类 2.9 秒，没有新脸时 0.15 秒。新 CPU（VNNI/AMX）或 Intel 显卡、NPU 快很多。
 
 文件格式按文件头判断，不只看扩展名（手机常把 HEIC 存成 .jpg）。
 
@@ -69,14 +82,15 @@ build/kp_tests.exe --clip <models> # C++ 的分词和编码器对照 Python 的�
 ```
 
 第三方：cpp-httplib（MIT）、TinyEXIF（BSD-2）在 `third_party/`；SQLite、libjpeg-turbo、libpng、libwebp、libheif + libde265；
-OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、face-detection-retail-0004（Apache 2.0）。
+OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、
+face-detection-retail-0004 / landmarks-regression-retail-0009 / face-reidentification-retail-0095（Apache 2.0）；地点数据 GeoNames（CC BY 4.0）。
 ## 发布
 
 ```
 bash tools/build_libheif.sh <work> <prefix>       # 只带解码器的 libheif.dll（libde265 + dav1d，LGPL；MSYS2 的 libheif 链接了 GPL 的 x265）
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DKAIROPHOTO_STATIC=ON       -DKAIROPHOTO_HEIF_DIR=<prefix> -DKAIROPHOTO_OPENVINO_DIR=<openvino_toolkit_windows_vc_mt_2026.4.1>/runtime
 cmake --build build-release
-OPENVINO=... MODELS=... HEIF=<prefix> bash tools/package.sh v0.1.0   # dist/kairophoto-win64-v0.1.0.zip
+OPENVINO=... MODELS=... HEIF=<prefix> bash tools/package.sh v0.2.0   # dist/kairophoto-win64-v0.2.0.zip
 ```
 
 包里：kairophoto.exe（SQLite、libjpeg-turbo、libpng、libwebp、zlib、C++ 运行库都静态链接）、libheif.dll、OpenVINO 的

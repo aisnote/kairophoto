@@ -11,6 +11,7 @@
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "core/library.hpp"
+#include "core/places.hpp"
 #include "core/scan.hpp"
 #include "platform/platform.hpp"
 #include "web/server.hpp"
@@ -200,6 +201,8 @@ int cmd_status(int argc, char** argv) {
     for (auto& c : s["categories"].members()) t += c.first + " " + std::to_string(c.second.integer()) + "  ";
     t += "\nflags: ";
     for (auto& c : s["flags"].members()) t += c.first + " " + std::to_string(c.second.integer()) + "  ";
+    t += "\npersons " + std::to_string(s["persons"].integer()) + ", events " + std::to_string(s["events"].integer()) + ", places " +
+         std::to_string(s["places"].integer());
     t += "\nerrors " + std::to_string(s["errors"]["count"].integer()) + ", gone " + std::to_string(s["missing"]["count"].integer()) + ", in the trash " +
          std::to_string(s["trashed"]["count"].integer()) + "\n";
     {
@@ -451,6 +454,13 @@ int cmd_doctor(int argc, char** argv) {
         AiReport ar = ai_status(lib);
         add("AI (OpenVINO " + (ar.runtime.empty() ? std::string("not in this build") : ar.runtime) + ")", ar.available,
             ar.available ? "models " + ar.models + ", device " + ar.device : ar.why_not);
+        if (ar.available) {
+            const bool faces = platform::exists(ar.models + "\\face\\face-reidentification-retail-0095.xml") &&
+                               platform::exists(ar.models + "\\face\\landmarks-regression-retail-0009.xml");
+            add("people (faces sorted by person)", faces, faces ? "face-reidentification-retail-0095" : "models\\face lacks face-reidentification-retail-0095 or landmarks-regression-retail-0009");
+        }
+        const std::string places = find_places(lib.data());
+        add("places (GPS to town)", !places.empty(), places.empty() ? "no models\\places.tsv: pictures keep their GPS position without a place name" : places);
     } catch (const std::exception& e) { add("AI", false, e.what()); }
     emit(Value::object({{"ok", all}, {"checks", checks}}), t);
     return all ? 0 : 1;

@@ -24,17 +24,23 @@ move; never pass `--yes` to `trash --suggested` without the user's go-ahead.
 | `search <text> [--limit N] [filters]` | `{text, searched, files[... score]}`: pictures by what they show (Chinese or English), best first |
 | `ai [--threads N] [--device CPU\|GPU\|NPU\|AUTO]` | `{available, todo, done, errors, seconds, device, models}`; `scan` runs it too (unless `--no-ai`) and reports it as `ai` |
 | `config device CPU\|GPU\|NPU\|AUTO` | `{ai_device}` |
+| `people [--min 2] [--hidden]` | `{persons, faces, list[{person, name?, files, faces, cover, hidden}]}`: faces sorted by who they are, most pictures first |
+| `people name <id> <name>` / `people merge <id> <into>` / `people hide\|show <id>` / `people not <face-id>` | `{ok}`; merges and "not this person" are kept by later sorting |
+| `events [--min 3]` | `{events, list[{event, start, end, count, photos, videos, cover, place?, places[]}]}`: pictures taken close together (6 h gaps; 2 h when the place changes) |
+| `places [--limit 100]` | `{with_gps, unnamed, list[{place, place_en, country, count}]}` |
 | `serve [--port 8642]` | not JSON: runs the web page and prints its addresses (with the access token) |
 
 `query` filters: `--category photo|video|screenshot|selfie|people|landscape|document|food|pet|saved`, `--kind photo|video`,
 `--flag screenshot|selfie|blurry|dark|overexposed|tiny|short_video|no_date|no_camera|people|landscape|document|food|pet`, `--suggest` (suggested for
-deletion), `--grouped`, `--group <id>`, `--q <text>` (path, camera, lens), `--from 2024-01-01 --to 2025-01-01` (taken
-time, local), `--sort taken|size|path|group`, `--status ok|trashed|missing|error|all`, `--limit N` (up to 5000),
+deletion), `--grouped`, `--group <id>`, `--event <id>`, `--person <id>`, `--place <name>` (Chinese or English, part of
+it), `--country <ISO code>`, `--q <text>` (path, camera, lens, place), `--from 2024-01-01 --to 2025-01-01` (taken
+time, local), `--sort taken|oldest|size|path|group`, `--status ok|trashed|missing|error|all`, `--limit N` (up to 5000),
 `--offset N`.
 
 A file: `{id, path, rel, kind, ext, size, width, height, duration?, taken, lat?, lon?, make?, model?, lens?, flags[],
 category, group?, group_kind?, best?, suggest_delete, reason?, sharpness, brightness, status, error?, trash_path?,
-faces?, face_area?, labels?}`. `labels`: what CLIP sees, as shares (people, landscape, document, food, pet, screen, object,
+faces?, face_area?, labels?, place?, place_en?, country?, event?}`; `explain` and the web API's single file also give
+`face_list[{face, box[x, y, w, h], person?, name?}]`. `labels`: what CLIP sees, as shares (people, landscape, document, food, pet, screen, object,
 art, place); `faces`, `labels` and the categories people/landscape/document/food/pet exist once the AI pass has run.
 `reason` says why a file is suggested for deletion ("nearly the same as …", "an exact copy of …", "very blurry", …).
 
