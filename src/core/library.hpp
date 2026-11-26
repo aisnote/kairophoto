@@ -116,8 +116,9 @@ class Library {
     json::Value search(const std::vector<float>& embedding, const json::Value& filter, int limit);
     void touch_seen(const std::vector<int64_t>& ids, int64_t scan_ms);
     int mark_missing(int64_t root_id, int64_t scan_ms);
-    // takes the files under a folder out of the catalogue (with their faces, and thumbnails no other file uses)
-    int64_t forget_under(const std::string& dir);     // files of the root not seen by the scan that started at scan_ms
+    // takes the files under a folder out of the catalogue, with their faces (their thumbnails: prune_thumbs())
+    int64_t forget_under(const std::string& dir);
+    int64_t prune_thumbs();                                 // thumbnails and previews no file uses any more: deleted     // files of the root not seen by the scan that started at scan_ms
 
     // duplicates and suggestions over the whole catalogue (classify.cpp); returns the number of groups
     int regroup();

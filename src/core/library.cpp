@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <unordered_set>
 #include "core/places.hpp"
 #include "platform/platform.hpp"
 
@@ -277,16 +278,28 @@ int64_t Library::forget_under(const std::string& dir) {
     auto d = db_->prepare("DELETE FROM files WHERE id=?");
     for (auto& g : gone) { f.bind(1, g.first); f.run(); d.bind(1, g.first); d.run(); }
     t.commit();
-    auto used = db_->prepare("SELECT 1 FROM files WHERE thumb=? LIMIT 1");
-    for (auto& g : gone) {
-        if (g.second.empty()) continue;
-        used.bind(1, g.second);
-        const bool still = used.step();
-        used.reset();
-        if (!still) { platform::remove_file(thumb_path(g.second)); platform::remove_file(preview_path(g.second)); }
-    }
     emb_gen_++;
     return int64_t(gone.size());
+}
+
+int64_t Library::prune_thumbs() {
+    std::unordered_set<std::string> used;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto s = db_->prepare("SELECT DISTINCT thumb FROM files WHERE thumb<>''");
+        while (s.step()) used.insert(s.text(0));
+    }
+    int64_t removed = 0;
+    for (const char* sub : {"\\thumbs", "\\previews"}) {
+        const std::string dir = data_ + sub;
+        if (!platform::is_dir(dir)) continue;
+        platform::walk(dir, {}, [&](const platform::DirEntry& e) {
+            const size_t slash = e.path.find_last_of('\\'), dot = e.path.find_last_of('.');
+            if (dot == std::string::npos || dot < slash) return;
+            if (!used.count(e.path.substr(slash + 1, dot - slash - 1)) && platform::remove_file(e.path)) removed++;
+        }, [](const std::string&, const std::string&) {});
+    }
+    return removed;
 }
 
 json::Value flags_json(uint32_t flags) {

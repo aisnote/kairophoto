@@ -84,6 +84,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     }
     // what an earlier scan took from those folders goes
     for (auto& d : rep.skipped_dirs) rep.forgotten += lib.forget_under(d);
+    if (rep.forgotten) lib.prune_thumbs();
     lib.touch_seen(seen, scan_ms);
     rep.walk_seconds = since(t0);
     pr.walking = false;
