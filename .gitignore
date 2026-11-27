@@ -4,3 +4,5 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+build-linux/
+__pycache__/

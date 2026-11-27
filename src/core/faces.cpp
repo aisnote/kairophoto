@@ -31,7 +31,7 @@ std::vector<float> unpack(const std::string& p) {
 }
 
 std::string Library::face_path(const std::string& key) const {
-    return data_ + "\\faces\\" + (key.size() >= 2 ? key.substr(0, 2) : "00") + "\\" + key + ".webp";
+    return data_ + platform::native("/faces/") + (key.size() >= 2 ? key.substr(0, 2) : "00") + platform::native("/") + key + ".webp";
 }
 
 std::vector<FaceTodo> Library::face_todo() {

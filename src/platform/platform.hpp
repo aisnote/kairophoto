@@ -1,6 +1,7 @@
 // platform.hpp — what kairophoto needs from the operating system. Strings are UTF-8 everywhere; each system implements this
 // in its own folder (src/platform/win for now).
 #pragma once
+#include <ctime>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -25,6 +26,8 @@ void walk(const std::string& root, const std::vector<std::string>& skip, const s
 std::string absolute(const std::string& path);                  // full, normalized, the system's separators
 std::string key_of(const std::string& path);                   // what two spellings of one path share (lower case on Windows)
 char separator();
+// a path written with '/' in this system's form ('\\' on Windows)
+std::string native(std::string path);
 bool is_dir(const std::string& path);
 bool exists(const std::string& path);
 bool remove_file(const std::string& path);                       // true when it is gone
@@ -54,5 +57,7 @@ bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms,
 std::vector<std::string> lan_addresses();                        // this machine's IPv4 addresses, loopback left out
 std::string random_token(int bytes);                             // hex, from the system's random source
 int64_t now_ms();
+// seconds since 1970 UTC -> the calendar time in this machine's time zone
+void local_tm(int64_t secs, std::tm& out);
 
 }  // namespace kp::platform

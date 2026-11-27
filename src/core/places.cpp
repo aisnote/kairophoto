@@ -85,8 +85,8 @@ bool Places::nearest(double lat, double lon, Place& out, double max_km) const {
 
 std::string find_places(const std::string& data_dir) {
     const std::string models = ai::find_models(data_dir);
-    for (const std::string& d : {models, platform::exe_dir() + "\\models", data_dir + "\\models"})
-        if (!d.empty() && platform::exists(d + "\\places.tsv")) return d + "\\places.tsv";
+    for (const std::string& d : {models, platform::exe_dir() + platform::native("/models"), data_dir + platform::native("/models")})
+        if (!d.empty() && platform::exists(d + platform::native("/places.tsv"))) return d + platform::native("/places.tsv");
     return "";
 }
 

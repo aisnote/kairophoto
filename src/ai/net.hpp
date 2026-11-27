@@ -1,5 +1,5 @@
-// net.hpp — one neural network compiled for this machine (OpenVINO, CPU unless asked otherwise), callable from any
-// thread: a pool of inference requests is shared by the callers. Built without OpenVINO (no KAIROPHOTO_OPENVINO_DIR),
+// net.hpp — one neural network compiled for this machine (OpenVINO, CPU unless asked otherwise; on device CUDA, ONNX
+// Runtime on NVIDIA graphics for a model with an .onnx beside it), callable from any thread. Built with neither runtime,
 // available() is false and nothing else may be called.
 #pragma once
 #include <cstdint>
@@ -9,7 +9,7 @@
 
 namespace kp::ai {
 
-bool available();                         // this build has OpenVINO
+bool available();                         // this build has OpenVINO or ONNX Runtime
 std::string runtime_version();            // "2026.4.1-..." or ""
 
 struct Tensor {
@@ -20,7 +20,8 @@ struct Tensor {
 
 class Net {
   public:
-    // xml: the model (its .bin beside it). device: "CPU", "GPU", "NPU", "AUTO". cache: compiled models kept there ("" none).
+    // xml: the model (its .bin beside it). device: "CPU", "GPU", "NPU", "AUTO", or "CUDA" ("CUDA:1"): NVIDIA graphics.
+    // cache: compiled models kept there ("" none).
     Net(const std::string& xml, const std::string& device, const std::string& cache);
     ~Net();
     Net(const Net&) = delete;

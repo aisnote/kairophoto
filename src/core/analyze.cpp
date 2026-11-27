@@ -45,9 +45,8 @@ static bool parse_when(const std::string& s, int64_t& t, std::string& text) {
     return true;
 }
 static void when_from_mtime(FileInfo& f) {
-    const time_t s = time_t(f.mtime / 1000);
     tm lt{};
-    localtime_s(&lt, &s);
+    platform::local_tm(f.mtime / 1000, lt);
     char b[32];
     strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &lt);
     std::string text;
@@ -114,7 +113,7 @@ static bool write_thumb(Library& lib, const std::string& key, const Image& small
     const std::string path = lib.thumb_path(key);
     if (platform::exists(path)) return true;                         // the same content was seen before
     const std::string webp = encode_webp(resize_fit(small, kThumbLong), 72.f);
-    const size_t cut = path.find_last_of('\\');
+    const size_t cut = path.find_last_of(platform::separator());
     platform::make_dirs(path.substr(0, cut));
     // two copies of one picture analysed at once write the same thumbnail: the rename of the second can fail while the
     // first one lands; the thumbnail is there either way
@@ -146,9 +145,8 @@ static void probe_video(FileInfo& f, const Tools& tools) {
         int64_t t;
         std::string text;
         if (parse_when(tags["creation_time"].str(), t, text) && t > 0) {
-            const time_t s = time_t(t);
             tm lt{};
-            localtime_s(&lt, &s);
+            platform::local_tm(t, lt);
             char b[32];
             strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &lt);
             parse_when(b, f.taken, f.taken_text);
@@ -253,7 +251,7 @@ bool make_preview(const std::string& path, const std::string& ext, const std::st
         img = resize_fit(d.img, kPreviewLong);
     }
     const std::string webp = encode_webp(img, 82.f);
-    platform::make_dirs(out_path.substr(0, out_path.find_last_of('\\')));
+    platform::make_dirs(out_path.substr(0, out_path.find_last_of(platform::separator())));
     return platform::write_file_atomic(out_path, webp.data(), webp.size(), error);
 }
 

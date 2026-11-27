@@ -52,7 +52,7 @@ Library::~Library() = default;
 
 Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     if (!platform::make_dirs(data_)) throw DbError("cannot make the data folder " + data_);
-    db_ = std::make_unique<Db>(data_ + "\\library.db");
+    db_ = std::make_unique<Db>(data_ + platform::native("/library.db"));
     db_->exec(kSchema);
     // added after the first version: columns of the AI pass
     add_column("files", "faces", "INTEGER");
@@ -89,8 +89,8 @@ std::string category_of(uint32_t f, const std::string& kind) {
     return kind;
 }
 
-std::string Library::thumb_path(const std::string& key) const { return data_ + "\\thumbs\\" + shard(key) + "\\" + key + ".webp"; }
-std::string Library::preview_path(const std::string& key) const { return data_ + "\\previews\\" + shard(key) + "\\" + key + ".webp"; }
+std::string Library::thumb_path(const std::string& key) const { return data_ + platform::native("/thumbs/") + shard(key) + platform::native("/") + key + ".webp"; }
+std::string Library::preview_path(const std::string& key) const { return data_ + platform::native("/previews/") + shard(key) + platform::native("/") + key + ".webp"; }
 
 std::string Library::setting(const std::string& key, const std::string& fallback) { return setting_unlocked(key, fallback); }
 std::string Library::setting_unlocked(const std::string& key, const std::string& fallback) {
@@ -266,7 +266,7 @@ int Library::mark_missing(int64_t root_id, int64_t scan_ms) {
 }
 
 int64_t Library::forget_under(const std::string& dir) {
-    const std::string prefix = platform::key_of(platform::absolute(dir)) + "\\";
+    const std::string prefix = platform::key_of(platform::absolute(dir)) + platform::native("/");
     std::vector<std::pair<int64_t, std::string>> gone;
     std::lock_guard<std::mutex> l(mu_);
     {
@@ -292,11 +292,11 @@ int64_t Library::prune_thumbs() {
         while (s.step()) used.insert(s.text(0));
     }
     int64_t removed = 0;
-    for (const char* sub : {"\\thumbs", "\\previews"}) {
+    for (const std::string& sub : {platform::native("/thumbs"), platform::native("/previews")}) {
         const std::string dir = data_ + sub;
         if (!platform::is_dir(dir)) continue;
         platform::walk(dir, {}, [&](const platform::DirEntry& e) {
-            const size_t slash = e.path.find_last_of('\\'), dot = e.path.find_last_of('.');
+            const size_t slash = e.path.find_last_of(platform::separator()), dot = e.path.find_last_of('.');
             if (dot == std::string::npos || dot < slash) return;
             if (!used.count(e.path.substr(slash + 1, dot - slash - 1)) && platform::remove_file(e.path)) removed++;
         }, [](const std::string&, const std::string&) {});
@@ -626,7 +626,7 @@ Value Library::stats() {
 static std::string trash_target(const std::string& trash_dir, const std::string& root, const std::string& rel) {
     std::string name = root.substr(root.find_last_of("\\/") + 1);
     if (name.empty() || name.back() == ':') name = std::string(1, root[0]) + "-drive";
-    std::string base = trash_dir + "\\" + name + "\\" + rel;
+    std::string base = trash_dir + platform::native("/") + name + platform::native("/") + rel;
     if (!platform::exists(base)) return base;
     const size_t dot = base.find_last_of('.'), slash = base.find_last_of("\\/");
     const std::string stem = dot != std::string::npos && dot > slash ? base.substr(0, dot) : base, ext = stem.size() < base.size() ? base.substr(stem.size()) : "";

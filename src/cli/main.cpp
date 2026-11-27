@@ -293,7 +293,7 @@ int cmd_places(int argc, char** argv) {
         t += line + x["place"].str() + "  (" + x["place_en"].str() + ")\n";
     }
     t += std::to_string(p["with_gps"].integer()) + " files with a GPS position";
-    if (p["unnamed"].integer()) t += ", " + std::to_string(p["unnamed"].integer()) + " not named yet (no models\\places.tsv)";
+    if (p["unnamed"].integer()) t += ", " + std::to_string(p["unnamed"].integer()) + platform::native(" not named yet (no models/places.tsv)");
     emit(p, t + "\n");
     return 0;
 }
@@ -409,7 +409,7 @@ int cmd_config(int argc, char** argv) {
         const std::string dir = platform::absolute(a.pos[1]);
         if (!platform::make_dirs(dir)) throw std::runtime_error("cannot make the folder " + dir);
         for (auto& r : lib.roots()) {
-            const std::string rk = platform::key_of(r.second) + "\\", dk = platform::key_of(dir) + "\\";
+            const std::string rk = platform::key_of(r.second) + platform::native("/"), dk = platform::key_of(dir) + platform::native("/");
             if (dk.compare(0, rk.size(), rk) == 0) std::fprintf(stderr, "note: %s is inside the scanned folder %s; scans leave it out\n", dir.c_str(), r.second.c_str());
         }
         lib.set_setting("trash_dir", dir);
@@ -418,7 +418,8 @@ int cmd_config(int argc, char** argv) {
     }
     if (a.pos.size() == 2 && a.pos[0] == "device") {
         const std::string d = a.pos[1];
-        if (d != "CPU" && d != "GPU" && d != "NPU" && d != "AUTO") throw Usage("device: CPU, GPU (Intel graphics), NPU or AUTO");
+        if (d != "CPU" && d != "GPU" && d != "NPU" && d != "AUTO" && d != "CUDA" && d.rfind("CUDA:", 0) != 0)
+            throw Usage("device: CPU, GPU (Intel graphics), NPU, AUTO or CUDA (NVIDIA graphics; CUDA:1 the second card)");
         lib.set_setting("ai_device", d);
         emit(Value::object({{"ai_device", d}}), "AI device: " + d + "\n");
         return 0;
@@ -428,7 +429,7 @@ int cmd_config(int argc, char** argv) {
         emit(v, "catalogue: " + lib.data() + "\ntrash folder: " + (lib.setting("trash_dir").empty() ? "(not set)" : lib.setting("trash_dir")) + "\n");
         return 0;
     }
-    throw Usage("kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO | config show");
+    throw Usage("kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA | config show");
 }
 
 int cmd_serve(int argc, char** argv) {
@@ -461,12 +462,12 @@ int cmd_doctor(int argc, char** argv) {
         add("AI (OpenVINO " + (ar.runtime.empty() ? std::string("not in this build") : ar.runtime) + ")", ar.available,
             ar.available ? "models " + ar.models + ", device " + ar.device : ar.why_not);
         if (ar.available) {
-            const bool faces = platform::exists(ar.models + "\\face\\face-reidentification-retail-0095.xml") &&
-                               platform::exists(ar.models + "\\face\\landmarks-regression-retail-0009.xml");
-            add("people (faces sorted by person)", faces, faces ? "face-reidentification-retail-0095" : "models\\face lacks face-reidentification-retail-0095 or landmarks-regression-retail-0009");
+            const bool faces = platform::exists(ar.models + platform::native("/face/face-reidentification-retail-0095.xml")) &&
+                               platform::exists(ar.models + platform::native("/face/landmarks-regression-retail-0009.xml"));
+            add("people (faces sorted by person)", faces, faces ? "face-reidentification-retail-0095" : platform::native("models/face lacks face-reidentification-retail-0095 or landmarks-regression-retail-0009"));
         }
         const std::string places = find_places(lib.data());
-        add("places (GPS to town)", !places.empty(), places.empty() ? "no models\\places.tsv: pictures keep their GPS position without a place name" : places);
+        add("places (GPS to town)", !places.empty(), places.empty() ? platform::native("no models/places.tsv: pictures keep their GPS position without a place name") : places);
     } catch (const std::exception& e) { add("AI", false, e.what()); }
     emit(Value::object({{"ok", all}, {"checks", checks}}), t);
     return all ? 0 : 1;
@@ -477,7 +478,7 @@ const Command kCommands[] = {
     {"scan", "scan folders into the catalogue (only new and changed files; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--no-ai] [--quiet] [--json]"},
     {"status", "what the catalogue holds: counts, groups, flags, the trash folder", "kairophoto status [--json]"},
     {"ai", "look at the pictures with neural networks (faces, people, landscape, document, food, pet; search); scan does it too",
-     "kairophoto ai [--threads N] [--device CPU|GPU|NPU|AUTO] [--quiet] [--json]"},
+     "kairophoto ai [--threads N] [--device CPU|GPU|NPU|AUTO|CUDA] [--quiet] [--json]"},
     {"search", "find pictures by what they show, in Chinese or English", "kairophoto search <text> [--limit 30] [--category ...] [--kind photo|video] [--from DATE] [--to DATE] [--json]"},
     {"query", "list files", "kairophoto query [--category photo|video|screenshot|selfie|people|landscape|document|food|pet|saved] [--kind photo|video]\n"
                            "                 [--flag blurry|dark|overexposed|tiny|short_video|no_date|no_camera|people|landscape|document|food|pet]\n"
@@ -492,7 +493,7 @@ const Command kCommands[] = {
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
     {"restore", "move files back from the trash folder", "kairophoto restore <id>... [--dry-run] [--json]"},
-    {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO | config show [--json]"},
+    {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA | config show [--json]"},
     {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0]"},
     {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
 };

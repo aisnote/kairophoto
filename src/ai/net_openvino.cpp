@@ -1,13 +1,13 @@
 // net_openvino.cpp — Net through OpenVINO's C API (the C++ API cannot be used across compilers: OpenVINO's Windows
 // build is made with MSVC, this program with MinGW).
-#include "ai/net.hpp"
+#include "ai/backend.hpp"
 #include <openvino/c/openvino.h>
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
 #include <stdexcept>
 
-namespace kp::ai {
+namespace kp::ai::backend::openvino {
 
 static void check(ov_status_e s, const char* what) {
     if (s == OK) return;
@@ -26,7 +26,7 @@ static ov_core_t* core() {
 }
 
 bool available() { return true; }
-std::string runtime_version() {
+std::string version() {
     ov_version_t v;
     if (ov_get_openvino_version(&v) != OK) return "";
     std::string s = v.buildNumber ? v.buildNumber : "";
@@ -34,52 +34,56 @@ std::string runtime_version() {
     return s;
 }
 
-struct Net::Impl {
+struct OvModel : Model {
     ov_compiled_model_t* compiled = nullptr;
     std::vector<ov_infer_request_t*> all, idle;
     size_t outputs = 0;
     std::mutex mu;
     std::condition_variable cv;
+    OvModel(const std::string& xml, const std::string& device, const std::string& cache);
+    ~OvModel() override;
+    std::vector<std::vector<float>> run(const std::vector<Tensor>& inputs) override;
+    int requests() const override { return int(all.size()); }
 };
 
-Net::Net(const std::string& xml, const std::string& device, const std::string& cache) : p_(std::make_unique<Impl>()) {
+std::unique_ptr<Model> open(const std::string& xml, const std::string& device, const std::string& cache) { return std::make_unique<OvModel>(xml, device, cache); }
+
+OvModel::OvModel(const std::string& xml, const std::string& device, const std::string& cache) {
     // throughput: the device runs several requests at once, each on part of the cores; the callers are many threads
     std::vector<ov_property_t> props = {{"PERFORMANCE_HINT", "THROUGHPUT"}};
     // on the CPU, the second hardware thread of each core too: measured +17% for CLIP's image encoder (6-core Xeon)
     if (device == "CPU") props.push_back({"ENABLE_HYPER_THREADING", "YES"});
     if (!cache.empty()) props.push_back({"CACHE_DIR", cache.c_str()});
-    check(ov_core_compile_model_from_file_props(core(), xml.c_str(), device.c_str(), props.size(), props.data(), &p_->compiled), ("loading " + xml).c_str());
+    check(ov_core_compile_model_from_file_props(core(), xml.c_str(), device.c_str(), props.size(), props.data(), &compiled), ("loading " + xml).c_str());
     char* n = nullptr;
     int count = 4;
-    if (ov_compiled_model_get_property(p_->compiled, "OPTIMAL_NUMBER_OF_INFER_REQUESTS", &n) == OK && n) { count = std::max(1, std::atoi(n)); ov_free(n); }
-    check(ov_compiled_model_outputs_size(p_->compiled, &p_->outputs), "counting outputs");
+    if (ov_compiled_model_get_property(compiled, "OPTIMAL_NUMBER_OF_INFER_REQUESTS", &n) == OK && n) { count = std::max(1, std::atoi(n)); ov_free(n); }
+    check(ov_compiled_model_outputs_size(compiled, &outputs), "counting outputs");
     for (int i = 0; i < count; i++) {
         ov_infer_request_t* r = nullptr;
-        check(ov_compiled_model_create_infer_request(p_->compiled, &r), "making a request");
-        p_->all.push_back(r);
+        check(ov_compiled_model_create_infer_request(compiled, &r), "making a request");
+        all.push_back(r);
     }
-    p_->idle = p_->all;
+    idle = all;
 }
 
-Net::~Net() {
-    for (auto* r : p_->all) ov_infer_request_free(r);
-    if (p_->compiled) ov_compiled_model_free(p_->compiled);
+OvModel::~OvModel() {
+    for (auto* r : all) ov_infer_request_free(r);
+    if (compiled) ov_compiled_model_free(compiled);
 }
 
-int Net::requests() const { return int(p_->all.size()); }
-
-std::vector<std::vector<float>> Net::run(const std::vector<Tensor>& inputs) {
+std::vector<std::vector<float>> OvModel::run(const std::vector<Tensor>& inputs) {
     ov_infer_request_t* r = nullptr;
     {
-        std::unique_lock<std::mutex> l(p_->mu);
-        p_->cv.wait(l, [&] { return !p_->idle.empty(); });
-        r = p_->idle.back();
-        p_->idle.pop_back();
+        std::unique_lock<std::mutex> l(mu);
+        cv.wait(l, [&] { return !idle.empty(); });
+        r = idle.back();
+        idle.pop_back();
     }
     struct Give {
-        Impl* p; ov_infer_request_t* r;
+        OvModel* p; ov_infer_request_t* r;
         ~Give() { std::lock_guard<std::mutex> l(p->mu); p->idle.push_back(r); p->cv.notify_one(); }
-    } give{p_.get(), r};
+    } give{this, r};
     std::vector<ov_tensor_t*> made;
     struct Free { std::vector<ov_tensor_t*>& t; ~Free() { for (auto* x : t) ov_tensor_free(x); } } free_them{made};
     for (size_t i = 0; i < inputs.size(); i++) {
@@ -93,8 +97,8 @@ std::vector<std::vector<float>> Net::run(const std::vector<Tensor>& inputs) {
         check(ov_infer_request_set_input_tensor_by_index(r, i, t), "setting an input");
     }
     check(ov_infer_request_infer(r), "inference");
-    std::vector<std::vector<float>> out(p_->outputs);
-    for (size_t i = 0; i < p_->outputs; i++) {
+    std::vector<std::vector<float>> out(outputs);
+    for (size_t i = 0; i < outputs; i++) {
         ov_tensor_t* t = nullptr;
         check(ov_infer_request_get_output_tensor_by_index(r, i, &t), "an output");
         made.push_back(t);
@@ -108,4 +112,4 @@ std::vector<std::vector<float>> Net::run(const std::vector<Tensor>& inputs) {
     return out;
 }
 
-}  // namespace kp::ai
+}  // namespace kp::ai::backend::openvino

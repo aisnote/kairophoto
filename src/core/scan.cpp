@@ -27,13 +27,13 @@ static std::string ext_of(const std::string& path) {
 // A Lomorage library (<user>\Photos\master: the photos, preview: the thumbnails it makes of each, 75 to 640 pixels, jpg
 // and webp): the thumbnails are not photos of their own, and would all be near duplicates of their photo.
 static bool thumbnails_of_another_program(const std::string& dir) {
-    const size_t cut = dir.find_last_of('\\');
+    const size_t cut = dir.find_last_of(platform::separator());
     if (cut == std::string::npos) return false;
     std::string name = dir.substr(cut + 1);
     for (auto& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
     if (name != "preview") return false;
     const std::string parent = dir.substr(0, cut);
-    return platform::is_dir(parent + "\\master") && (platform::is_dir(parent + "\\lomodTrash") || platform::exists(parent.substr(0, parent.find_last_of('\\')) + "\\assets.db"));
+    return platform::is_dir(parent + platform::native("/master")) && (platform::is_dir(parent + platform::native("/lomodTrash")) || platform::exists(parent.substr(0, parent.find_last_of(platform::separator())) + platform::native("/assets.db")));
 }
 
 ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress) {
@@ -71,7 +71,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
             } else {
                 FileInfo f;
                 f.root_id = rid; f.path = e.path; f.size = e.size; f.mtime = e.mtime; f.ext = ext; f.kind = video ? "video" : "photo";
-                f.rel = e.path.size() > root.size() ? e.path.substr(root.size() + (root.back() == '\\' ? 0 : 1)) : e.path;
+                f.rel = e.path.size() > root.size() ? e.path.substr(root.size() + (root.back() == platform::separator() ? 0 : 1)) : e.path;
                 todo.push_back(std::move(f));
             }
             if (progress && since(last) > 0.5) { last = Clock::now(); pr.seconds = since(t0); progress(pr); }

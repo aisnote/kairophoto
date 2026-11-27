@@ -289,4 +289,7 @@ std::string random_token(int bytes) {
 
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
+std::string native(std::string path) { for (char& c : path) if (c == '/') c = '\\'; return path; }
+void local_tm(int64_t secs, std::tm& out) { const time_t t = time_t(secs); localtime_s(&out, &t); }
+
 }  // namespace kp::platform

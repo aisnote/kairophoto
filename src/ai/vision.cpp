@@ -157,7 +157,7 @@ void Tokenizer::encode(const std::string& text, int context, std::vector<int64_t
 Clip::Clip(const std::string& dir, const std::string& device, const std::string& cache) : dir_(dir), device_(device), cache_(cache) {}
 
 std::vector<float> Clip::image(const Image& img) {
-    std::call_once(image_once_, [&] { image_ = std::make_unique<Net>(dir_ + "\\image.xml", device_, cache_); });
+    std::call_once(image_once_, [&] { image_ = std::make_unique<Net>(dir_ + platform::native("/image.xml"), device_, cache_); });
     // the short side to 224, the middle 224 x 224, CLIP's mean and deviation per channel, planes R, G, B
     const int S = 224;
     const double k = double(S) / std::min(img.w, img.h);
@@ -179,8 +179,8 @@ std::vector<float> Clip::image(const Image& img) {
 std::vector<float> Clip::text(const std::string& t) {
     // the text encoder is loaded on first use: a scan needs only the pictures
     std::call_once(text_once_, [&] {
-        tok_ = std::make_unique<Tokenizer>(dir_ + "\\vocab.txt");
-        text_ = std::make_unique<Net>(dir_ + "\\text.xml", device_, cache_);
+        tok_ = std::make_unique<Tokenizer>(dir_ + platform::native("/vocab.txt"));
+        text_ = std::make_unique<Net>(dir_ + platform::native("/text.xml"), device_, cache_);
     });
     std::vector<int64_t> ids, mask;
     tok_->encode(t, kContext, ids, mask);
@@ -228,8 +228,8 @@ Faces FaceDetector::detect(const Image& img, float min_conf) {
 }
 
 FaceEmbedder::FaceEmbedder(const std::string& dir, const std::string& device, const std::string& cache)
-    : landmarks_(std::make_unique<Net>(dir + "\\landmarks-regression-retail-0009.xml", device, cache)),
-      reid_(std::make_unique<Net>(dir + "\\face-reidentification-retail-0095.xml", device, cache)) {}
+    : landmarks_(std::make_unique<Net>(dir + platform::native("/landmarks-regression-retail-0009.xml"), device, cache)),
+      reid_(std::make_unique<Net>(dir + platform::native("/face-reidentification-retail-0095.xml"), device, cache)) {}
 
 // a w x h picture sampled from `src` through an affine map: source = (m0*x + m1*y + m2, m3*x + m4*y + m5), bilinear;
 // black outside the picture
@@ -303,8 +303,8 @@ bool FaceEmbedder::embed(const Image& img, const FaceBox& box, std::vector<float
 }
 
 std::string find_models(const std::string& data_dir) {
-    if (const char* e = std::getenv("KAIROPHOTO_MODELS")) if (*e && platform::exists(std::string(e) + "\\clip\\image.xml")) return e;
-    for (const std::string& d : {platform::exe_dir() + "\\models", data_dir + "\\models"}) if (platform::exists(d + "\\clip\\image.xml")) return d;
+    if (const char* e = std::getenv("KAIROPHOTO_MODELS")) if (*e && platform::exists(std::string(e) + platform::native("/clip/image.xml"))) return e;
+    for (const std::string& d : {platform::exe_dir() + platform::native("/models"), data_dir + platform::native("/models")}) if (platform::exists(d + platform::native("/clip/image.xml"))) return d;
     return "";
 }
 

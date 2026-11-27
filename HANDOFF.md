@@ -36,13 +36,23 @@ the package ships CLAUDE.md + AGENTS.md so Claude Code started in the folder kno
 Measured on the Xeon E5-1650 v4 (6 cores, no VNNI): scan 100+ files/s (disk-bound), AI ~8–10 pictures/s on CPU
 (CLIP image encoder is the cost), faces ~135/s on small images, regroup 1 s and query 0.15 s at 100k rows.
 
+Measured on Linux, Ryzen 9 9900X3D (12 cores / 24 threads) + RTX 5090, 4,811 generated demo photos (2026-11-26):
+
+| | CLIP image encoder (kp_tests --clip, 24 threads) | `kairophoto ai` end to end (thumb, faces, CLIP, labels) |
+|---|---|---|
+| CPU, OpenVINO 2026.4.1, INT8 IR | 166 pictures/s | 153 pictures/s (31 s) |
+| CUDA, ONNX Runtime 1.32.0, FP16 ONNX | 2,913 pictures/s (48 threads: 3,611) | 1,340 pictures/s (3.6 s) |
+
+Accuracy against the torch FP32 reference: image cosine 0.9933 (CPU INT8) / 0.9931 (CUDA FP16); same flags and category
+for 98.1% of the files, the rest synthetic landscapes at the landscape threshold (label scores differ by 0.014 median).
+On CUDA the end-to-end pass is now bound by the CPU side (thumb decode, CLIP preprocessing, face detector on OpenVINO).
+
 ### Ideas not done (ask the user before starting)
-- **GPU on the 5090**: OpenVINO's GPU plugin is Intel-only. For NVIDIA, the CLIP image encoder could run on ONNX Runtime
-  (CUDA / TensorRT execution provider) behind the same `ai::Net` interface (src/ai/net.hpp has a net_none / net_openvino
-  split: add a net_onnxruntime.cpp). Expect hundreds of pictures/s instead of ~9. Export the encoders to ONNX from
-  tools/export_models.py.
-- Month headers in the grid (Google Photos sections); real phone screenshots of Remote Control for the page; faces in
-  videos; event cards' places come from files.place (zh) with places_en added by the server.
+- NVIDIA on Windows: the ONNX Runtime backend (src/ai/net_onnxruntime.cpp) is built and measured on Linux only; Windows
+  needs ORT's win-x64 GPU package and CUDA 13 + cuDNN 9 DLLs beside the program (large: ~1 GB). TensorRT (FP16/INT8
+  engines) could add more on the GPU, but the CPU side is the limit now.
+- Real phone screenshots of Remote Control for the page; faces in videos; event cards' places come from files.place
+  (zh) with places_en added by the server.
 
 ## kairocopy (v0.1.1, public, MIT)
 
@@ -66,6 +76,19 @@ Not done: F6 move, F8 delete, VSS for files in use.
 - Release: `cmake -S . -B build-release -G Ninja -DKAIROPHOTO_STATIC=ON -DKAIROPHOTO_HEIF_DIR=<libheif> -DKAIROPHOTO_OPENVINO_DIR=<openvino_mt>/runtime`,
   then `OPENVINO=… MODELS=… HEIF=… LIC=/c/msys64/ucrt64/share/licenses bash tools/package.sh v0.3.x`.
   Test the zip with a PATH of Windows folders only before releasing; upload to both repos (private and -app).
+
+## Build environment (Linux)
+
+- Ubuntu 24.04, gcc 13, cmake; no root needed. The -dev packages (libsqlite3, libpng, libwebp, libsharpyuv, libheif,
+  libxxhash, zlib) unpacked with `apt-get download` + `dpkg -x` into a sysroot folder (their .so links repointed to
+  /usr/lib/x86_64-linux-gnu); libjpeg-turbo 3.1 built from source (Ubuntu's 2.1 lacks the tj3 API; needs nasm).
+- `cmake -S . -B build-linux -G "Unix Makefiles" -DKAIROPHOTO_SYSROOT=<sysroot> -DKAIROPHOTO_OPENVINO_DIR=<ov>
+  -DKAIROPHOTO_ONNXRUNTIME_DIR=<ort>`; `<ov>` = include/ (the C headers of the release tag) + lib/intel64 (the libs of
+  the `openvino` pip wheel, plus a libopenvino_c.so link); `<ort>` = include/ + lib/ of the NuGet package
+  Microsoft.ML.OnnxRuntime.Gpu.Linux (CUDA 13; add a libonnxruntime.so.1 link). The build sets their rpath.
+- Run on CUDA: LD_LIBRARY_PATH with CUDA 13's lib (/usr/local/cuda/targets/x86_64-linux/lib) and cuDNN 9 for CUDA 13
+  (pip nvidia-cudnn-cu13); models with clip/image.onnx (`tools/export_models.py <models> --onnx-only`, which also
+  writes the reference); `kp_tests --clip <models> CUDA`, `kairophoto ai --device CUDA` or `config device CUDA`.
 
 ## Testing tips that worked
 

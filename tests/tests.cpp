@@ -1,5 +1,7 @@
 // tests.cpp — kairophoto's checks: pictures made here (JPEG through TurboJPEG, PNG through libpng), scanned into a
 // catalogue in a temporary folder, grouped, moved to the trash and back.
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -74,8 +76,8 @@ static int bench(int n) {
         for (int i = 0; i < n; i++) {
             FileInfo f;
             f.root_id = root;
-            f.rel = "2024\\" + std::to_string(i / 500) + "\\IMG_" + std::to_string(i) + ".heic";
-            f.path = dir + "\\" + f.rel;
+            f.rel = platform::native("2024/") + std::to_string(i / 500) + platform::native("/IMG_") + std::to_string(i) + ".heic";
+            f.path = dir + platform::native("/") + f.rel;
             f.ext = "heic"; f.kind = i % 20 == 0 ? "video" : "photo";
             f.size = 1000000 + rng() % 4000000; f.mtime = when * 1000;
             f.hash = platform::random_token(16);
@@ -130,13 +132,15 @@ static int bench(int n) {
     return 0;
 }
 
-// --clip <models>: the C++ tokenizer and encoders against the references written by tools/export_models.py
-static int clip_check(const std::string& models) {
+// --clip <models> [device]: the C++ tokenizer and encoders against the references written by tools/export_models.py,
+// then how fast the image encoder and the face detector run (device CPU by default; CUDA: the GPU)
+static int clip_check(const std::string& models, const std::string& device) {
     std::string text, err;
-    if (!platform::read_file(models + "\\clip\\reference.json", text, err)) { std::printf("%s\n", err.c_str()); return 1; }
+    if (!platform::read_file(models + platform::native("/clip/reference.json"), text, err)) { std::printf("%s\n", err.c_str()); return 1; }
     const json::Value ref = json::Value::parse(text);
-    ai::Tokenizer tok(models + "\\clip\\vocab.txt");
-    ai::Clip clip(models + "\\clip", "CPU", "");
+    ai::Tokenizer tok(models + platform::native("/clip/vocab.txt"));
+    ai::Clip clip(models + platform::native("/clip"), device, "");
+    std::printf("runtime %s, device %s\n", ai::runtime_version().c_str(), device.c_str());
     auto cosine = [](const std::vector<float>& a, const json::Value& b) {
         double d = 0, na = 0, nb = 0;
         for (size_t i = 0; i < a.size(); i++) { const double y = b[i].num(); d += a[i] * y; na += double(a[i]) * a[i]; nb += y * y; }
@@ -153,23 +157,26 @@ static int clip_check(const std::string& models) {
         CHECK(c > 0.999);
     }
     std::string png;
-    platform::read_file(models + "\\clip\\reference.png", png, err);
+    platform::read_file(models + platform::native("/clip/reference.png"), png, err);
     Image img;
     decode_png(png, img, err);
     const double c = cosine(clip.image(img), ref["image"]);
     std::printf("image: cosine %.5f\n", c);
     CHECK(c > 0.98);
     using Clk = std::chrono::steady_clock;
-    ai::FaceDetector fd(models + "\\face\\face-detection-retail-0004.xml", "CPU", "");
+    ai::FaceDetector fd(models + platform::native("/face/face-detection-retail-0004.xml"), device, "");
     fd.detect(img);                                                  // both compiled (warmed) before timing
-    for (int threads : {1, 4, 12}) {
-        const int per = threads == 1 ? 10 : 60 / threads;
-        auto t0 = Clk::now();
+    for (int i = 0; i < 8; i++) clip.image(img);
+    const int hw = int(std::max(1u, std::thread::hardware_concurrency()));
+    for (int threads : {1, 4, 12, hw, 2 * hw}) {
+        // as many pictures as each thread does in about 3 s
+        std::atomic<int64_t> n{0};
+        const auto t0 = Clk::now(), stop = t0 + std::chrono::seconds(3);
         std::vector<std::thread> pool;
-        for (int k = 0; k < threads; k++) pool.emplace_back([&] { for (int i = 0; i < per; i++) clip.image(img); });
+        for (int k = 0; k < threads; k++) pool.emplace_back([&] { while (Clk::now() < stop) { clip.image(img); n++; } });
         for (auto& t : pool) t.join();
         const double s = std::chrono::duration<double>(Clk::now() - t0).count();
-        std::printf("image encoder, %2d threads: %.1f pictures a second\n", threads, per * threads / s);
+        std::printf("image encoder, %2d threads: %.1f pictures a second\n", threads, double(n) / s);
     }
     {
         auto t0 = Clk::now();
@@ -184,7 +191,7 @@ static int clip_check(const std::string& models) {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--bench") return bench(std::atoi(argv[2]));
-    if (argc == 3 && std::string(argv[1]) == "--clip") return clip_check(argv[2]);
+    if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--clip") return clip_check(argv[2], argc == 4 ? argv[3] : "CPU");
     // features: a picture and its re-encoded, slightly shrunk copy hash alike; another picture does not
     {
         Image a = make_picture(800, 600, 1), b = resize_fit(a, 700), c = make_picture(800, 600, 2);
@@ -209,17 +216,17 @@ int main(int argc, char** argv) {
         CHECK(std::memcmp(&o.rgb[(0 * 600 + 599) * 3], &a.rgb[0], 3) == 0);   // turned 90 clockwise: the top-left corner goes top-right
     }
     const std::string dir = (fs::temp_directory_path() / ("kp_test_" + platform::random_token(4))).string();
-    const std::string photos = dir + "\\photos", data = dir + "\\data", trash = dir + "\\trash";
-    fs::create_directories(photos + "\\sub");
+    const std::string photos = dir + platform::native("/photos"), data = dir + platform::native("/data"), trash = dir + platform::native("/trash");
+    fs::create_directories(photos + platform::native("/sub"));
     Image base = make_picture(1600, 1200, 7);
-    write_jpeg(photos + "\\a.jpg", base, 92);
-    fs::copy_file(photos + "\\a.jpg", photos + "\\sub\\a copy.jpg");                    // an exact copy
-    write_jpeg(photos + "\\a_resaved.jpg", resize_fit(base, 1500), 80);                 // nearly the same
-    write_jpeg(photos + "\\other.jpg", make_picture(1600, 1200, 9), 90);
-    write_png(photos + "\\Screen.png", make_picture(1170, 2532, 3));                    // a phone screen's size, no camera
-    write_jpeg(photos + "\\b.jpg", make_picture(1600, 1200, 21), 90);
-    fs::copy_file(photos + "\\b.jpg", photos + "\\sub\\b copy.jpg");                    // an exact copy, nothing else like it
-    write_jpeg(photos + "\\pocket.jpg", resize_fit(make_picture(1600, 1200, 11, 12), 40), 90);   // dark and smeared, tiny
+    write_jpeg(photos + platform::native("/a.jpg"), base, 92);
+    fs::copy_file(photos + platform::native("/a.jpg"), photos + platform::native("/sub/a copy.jpg"));                    // an exact copy
+    write_jpeg(photos + platform::native("/a_resaved.jpg"), resize_fit(base, 1500), 80);                 // nearly the same
+    write_jpeg(photos + platform::native("/other.jpg"), make_picture(1600, 1200, 9), 90);
+    write_png(photos + platform::native("/Screen.png"), make_picture(1170, 2532, 3));                    // a phone screen's size, no camera
+    write_jpeg(photos + platform::native("/b.jpg"), make_picture(1600, 1200, 21), 90);
+    fs::copy_file(photos + platform::native("/b.jpg"), photos + platform::native("/sub/b copy.jpg"));                    // an exact copy, nothing else like it
+    write_jpeg(photos + platform::native("/pocket.jpg"), resize_fit(make_picture(1600, 1200, 11, 12), 40), 90);   // dark and smeared, tiny
     {
         Library lib(data);
         lib.set_setting("trash_dir", trash);
@@ -246,21 +253,21 @@ int main(int argc, char** argv) {
         CHECK(r2.unchanged == 8 && r2.analysed == 0);
         // trash and back
         int64_t id = 0;
-        for (auto& f : all["files"].items()) if (f["rel"].str() == "sub\\a copy.jpg") id = f["id"].integer();
+        for (auto& f : all["files"].items()) if (f["rel"].str() == platform::native("sub/a copy.jpg")) id = f["id"].integer();
         CHECK(id != 0);
         auto t = lib.trash({id}, false);
         CHECK(t[size_t(0)]["ok"].boolean());
-        CHECK(!platform::exists(photos + "\\sub\\a copy.jpg"));
-        CHECK(platform::exists(trash + "\\photos\\sub\\a copy.jpg"));
+        CHECK(!platform::exists(photos + platform::native("/sub/a copy.jpg")));
+        CHECK(platform::exists(trash + platform::native("/photos/sub/a copy.jpg")));
         CHECK(lib.query(json::Value::object())["total"].integer() == 7);
         ScanReport r3 = scan(lib, o, nullptr);                                         // the trashed file is not "gone"
         CHECK(r3.missing == 0);
         auto b = lib.restore({id}, false);
         CHECK(b[size_t(0)]["ok"].boolean());
-        CHECK(platform::exists(photos + "\\sub\\a copy.jpg"));
+        CHECK(platform::exists(photos + platform::native("/sub/a copy.jpg")));
         CHECK(lib.query(json::Value::object())["total"].integer() == 8);
         // a file removed by hand is "missing" after the next scan
-        fs::remove(photos + "\\other.jpg");
+        fs::remove(photos + platform::native("/other.jpg"));
         ScanReport r4 = scan(lib, o, nullptr);
         CHECK(r4.missing == 1);
     }

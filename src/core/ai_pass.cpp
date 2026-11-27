@@ -56,16 +56,16 @@ std::string device_of(Library& lib, const std::string& asked) { return !asked.em
 Engine& engine(Library& lib, const std::string& device) {
     std::lock_guard<std::mutex> l(g_engine_mu);
     if (g_engine && g_engine->device == device) return *g_engine;
-    if (!ai::available()) throw std::runtime_error("this build of kairophoto has no OpenVINO");
+    if (!ai::available()) throw std::runtime_error("this build of kairophoto has no AI runtime (OpenVINO, ONNX Runtime)");
     const std::string models = ai::find_models(lib.data());
     if (models.empty()) throw std::runtime_error("no models: a models folder (clip, face) next to kairophoto, in the catalogue's folder, or $KAIROPHOTO_MODELS");
     auto e = std::make_unique<Engine>();
-    const std::string cache = lib.data() + "\\ovcache";
+    const std::string cache = lib.data() + platform::native("/ovcache");
     platform::make_dirs(cache);
-    e->clip = std::make_unique<ai::Clip>(models + "\\clip", device, cache);
-    e->faces = std::make_unique<ai::FaceDetector>(models + "\\face\\face-detection-retail-0004.xml", device, cache);
-    if (platform::exists(models + "\\face\\face-reidentification-retail-0095.xml") && platform::exists(models + "\\face\\landmarks-regression-retail-0009.xml"))
-        e->embedder = std::make_unique<ai::FaceEmbedder>(models + "\\face", device, cache);
+    e->clip = std::make_unique<ai::Clip>(models + platform::native("/clip"), device, cache);
+    e->faces = std::make_unique<ai::FaceDetector>(models + platform::native("/face/face-detection-retail-0004.xml"), device, cache);
+    if (platform::exists(models + platform::native("/face/face-reidentification-retail-0095.xml")) && platform::exists(models + platform::native("/face/landmarks-regression-retail-0009.xml")))
+        e->embedder = std::make_unique<ai::FaceEmbedder>(models + platform::native("/face"), device, cache);
     e->models = models;
     e->device = device;
     g_engine = std::move(e);
@@ -117,7 +117,7 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
                         if (!eng.embedder->embed(d.img, b, e, &face)) continue;
                         FaceRow r{b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, b.conf, pack(e), t.thumb + "_" + std::to_string(i)};
                         const std::string path = lib.face_path(r.crop), webp = encode_webp(face, 80.f);
-                        platform::make_dirs(path.substr(0, path.find_last_of('\\')));
+                        platform::make_dirs(path.substr(0, path.find_last_of(platform::separator())));
                         std::string werr;
                         platform::write_file_atomic(path, webp.data(), webp.size(), werr);
                         fs.faces.push_back(std::move(r));
@@ -159,7 +159,7 @@ AiReport ai_status(Library& lib) {
     r.device = device_of(lib, "");
     r.models = ai::available() ? ai::find_models(lib.data()) : "";
     r.available = ai::available() && !r.models.empty();
-    if (!ai::available()) r.why_not = "this build has no OpenVINO";
+    if (!ai::available()) r.why_not = "this build has no AI runtime (OpenVINO, ONNX Runtime)";
     else if (r.models.empty()) r.why_not = "no models folder (clip, face) next to kairophoto, in the catalogue's folder, or at $KAIROPHOTO_MODELS";
     return r;
 }
