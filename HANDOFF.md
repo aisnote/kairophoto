@@ -89,6 +89,11 @@ Not done: F6 move, F8 delete, VSS for files in use.
 - Run on CUDA: LD_LIBRARY_PATH with CUDA 13's lib (/usr/local/cuda/targets/x86_64-linux/lib) and cuDNN 9 for CUDA 13
   (pip nvidia-cudnn-cu13); models with clip/image.onnx (`tools/export_models.py <models> --onnx-only`, which also
   writes the reference); `kp_tests --clip <models> CUDA`, `kairophoto ai --device CUDA` or `config device CUDA`.
+- Without a usable GPU (no NVIDIA card or driver, CUDA 13 / cuDNN 9 libraries missing, the CUDA provider library left
+  out) device CUDA falls back to OpenVINO on the CPU: each model is opened and run once on zeros at load, a failure
+  switches that model and all later ones of the process to the CPU, and `ai` / `doctor` say so in plain words
+  ("no NVIDIA graphics card found", "cuDNN 9 for CUDA 13 not found (libcudnn.so.9)"). Tested all four on this machine
+  (CUDA_VISIBLE_DEVICES=, no LD_LIBRARY_PATH, provider .so hidden): 152 pictures/s on the CPU, 0 errors.
 
 ## Testing tips that worked
 

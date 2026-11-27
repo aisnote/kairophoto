@@ -197,6 +197,12 @@ AiReport ai_status(Library& lib) {
 
 std::vector<float> text_embedding(Library& lib, const std::string& text) { return engine(lib, device_of(lib, "")).clip->text(text); }
 
+// device CUDA that fell back to the CPU: said so in the report
+static void note_fallback(AiReport& rep) {
+    rep.fallback = ai::gpu_fallback();
+    if (!rep.fallback.empty()) rep.device = "CPU";
+}
+
 AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(const AiProgress&)>& progress) {
     AiReport rep = ai_status(lib);
     const auto t0 = Clock::now();
@@ -206,7 +212,7 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
     rep.todo = int64_t(todo.size());
     Engine& eng = engine(lib, rep.device);
     rep.faces_available = eng.embedder != nullptr;
-    if (todo.empty()) { face_pass(lib, eng, opt, rep, progress); return rep; }
+    if (todo.empty()) { face_pass(lib, eng, opt, rep, progress); note_fallback(rep); return rep; }
     // the prompts' embeddings, once
     struct P { size_t label; std::vector<float> e; };
     std::vector<P> prompts;
@@ -297,6 +303,7 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
     rep.groups = lib.regroup();
     rep.seconds = since(t0);
     if (progress) { pr.seconds = rep.seconds; progress(pr); }
+    note_fallback(rep);
     return rep;
 }
 

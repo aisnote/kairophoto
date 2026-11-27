@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "ai/net.hpp"
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "core/library.hpp"
@@ -78,6 +79,7 @@ Value ai_json(const AiReport& r) {
     Value v = Value::object({{"available", r.available}, {"todo", r.todo}, {"done", r.done}, {"errors", r.errors}, {"seconds", r.seconds},
                              {"load_seconds", r.load_seconds}, {"stopped", r.stopped}, {"device", r.device}, {"models", r.models}, {"runtime", r.runtime}});
     if (!r.why_not.empty()) v.set("why_not", r.why_not);
+    if (!r.fallback.empty()) v.set("fallback", r.fallback);
     if (r.faces_available) v.set("people", Value::object({{"photos", r.face_photos}, {"faces", r.faces}, {"persons", r.persons}, {"seconds", r.face_seconds}}));
     return v;
 }
@@ -94,7 +96,8 @@ std::string ai_text(const AiReport& r) {
     if (!r.todo) return "AI: nothing new to look at\n" + people;
     snprintf(b, sizeof b, "AI (%s): %lld of %lld looked at in %.1f s (%.1f a second), %lld errors%s\n", r.device.c_str(), (long long)r.done, (long long)r.todo, r.seconds,
              r.seconds > 0 ? r.done / r.seconds : 0.0, (long long)r.errors, r.stopped ? "; stopped, run `kairophoto ai` to go on" : "");
-    return b + people;
+    const std::string fell = r.fallback.empty() ? "" : "NVIDIA graphics (CUDA) not usable, the CPU was used: " + r.fallback + "\n";
+    return fell + b + people;
 }
 
 // ---------------------------------------------------------------------------------------------------------- commands
@@ -459,8 +462,16 @@ int cmd_doctor(int argc, char** argv) {
     try {
         Library lib = open_library(a);
         AiReport ar = ai_status(lib);
-        add("AI (OpenVINO " + (ar.runtime.empty() ? std::string("not in this build") : ar.runtime) + ")", ar.available,
+        add("AI (" + (ar.runtime.empty() ? std::string("no runtime in this build") : ar.runtime) + ")", ar.available,
             ar.available ? "models " + ar.models + ", device " + ar.device : ar.why_not);
+        // NVIDIA graphics: tried on the CLIP image encoder. Not usable while asked: the AI runs on the CPU instead
+        const std::string onnx = ar.models + platform::native("/clip/image.onnx");
+        if (ar.available && ai::gpu_build() && platform::exists(onnx)) {
+            const bool asked = ar.device == "CUDA" || ar.device.rfind("CUDA:", 0) == 0;
+            const std::string why = ai::gpu_check(onnx, asked ? ar.device : "CUDA");
+            if (why.empty()) add("NVIDIA graphics (CUDA)", true, asked ? "in use" : "usable: kairophoto config device CUDA");
+            else add("NVIDIA graphics (CUDA)", !asked, (asked ? "not usable, the AI falls back to the CPU: " : "not usable here, the AI uses the CPU: ") + why);
+        }
         if (ar.available) {
             const bool faces = platform::exists(ar.models + platform::native("/face/face-reidentification-retail-0095.xml")) &&
                                platform::exists(ar.models + platform::native("/face/landmarks-regression-retail-0009.xml"));

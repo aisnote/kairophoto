@@ -2,6 +2,7 @@
 // one picture each; what they ask at about the same time is run as one batch (a GPU is fast only on many at once).
 #include <onnxruntime_cxx_api.h>
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -21,7 +22,9 @@ static std::atomic<bool> g_exiting{false};
 static Ort::Env& env() {
     static Ort::Env* e = [] {
         std::atexit([] { g_exiting = true; });
-        return new Ort::Env(ORT_LOGGING_LEVEL_ERROR, "kairophoto");   // not its notes on where each node runs
+        // its own log quiet: its errors come back as exceptions, said once in plain words (explain); a missing GPU
+        // would otherwise print a line for every model
+        return new Ort::Env(ORT_LOGGING_LEVEL_FATAL, "kairophoto");
     }();
     return *e;
 }
@@ -29,6 +32,29 @@ static Ort::Env& env() {
 bool available() { return true; }
 std::string version() { return Ort::GetVersionString(); }
 bool takes(const std::string& device) { return device == "CUDA" || device.rfind("CUDA:", 0) == 0; }
+
+// ONNX Runtime's message when CUDA cannot be used, in plain words (the usual causes on a machine without the GPU set up)
+static std::string explain(const std::string& what) {
+    std::string lib;                                                 // the first libsomething.so[.N] it names, ORT's aside
+    for (size_t i = what.find("lib"); i != std::string::npos && lib.empty(); i = what.find("lib", i + 3)) {
+        size_t j = i + 3;
+        while (j < what.size() && (std::isalnum(static_cast<unsigned char>(what[j])) || what[j] == '_')) j++;
+        if (what.compare(j, 3, ".so") != 0) continue;
+        j += 3;
+        while (j < what.size() && (what[j] == '.' || std::isdigit(static_cast<unsigned char>(what[j])))) j++;
+        if (what.compare(i, 14, "libonnxruntime") != 0) lib = what.substr(i, j - i);   // not its own libraries
+    }
+    auto has = [&](const char* x) { return what.find(x) != std::string::npos; };
+    if (has("no CUDA-capable device") || has("FromProviderOptions")) return "no NVIDIA graphics card found (or none with that number)";
+    if (has("driver version is insufficient")) return "the NVIDIA driver is too old for CUDA 13";
+    if (lib.rfind("libcuda.so", 0) == 0) return "no NVIDIA driver (" + lib + " not found)";
+    if (has("cudnn") || has("cuDNN")) return "cuDNN 9 for CUDA 13 not found (libcudnn.so.9)";
+    if (lib.rfind("libcublas", 0) == 0 || lib.rfind("libcudart", 0) == 0 || lib.rfind("libcurand", 0) == 0 || lib.rfind("libcufft", 0) == 0)
+        return "CUDA 13 libraries not found (" + lib + ")";
+    if (has("providers_cuda")) return "ONNX Runtime's CUDA provider could not be loaded" + (lib.empty() ? "" : " (" + lib + ")");
+    const std::string l = what.substr(0, what.find('\n'));
+    return l.size() > 300 ? l.substr(0, 300) + "…" : l;
+}
 
 namespace {
 constexpr size_t kMaxBatch = 32;   // more than the threads that ask at once on a desktop
@@ -72,19 +98,21 @@ struct OrtModel : Model {
         env();                                                          // the runtime's logger first: everything below logs
         Ort::SessionOptions so;
         so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        // the provider library is loaded (CreateCUDAProviderOptions) and the card looked for (device_id checked by
+        // UpdateCUDAProviderOptions) before the session: all of it in the try
         const OrtApi& api = Ort::GetApi();
         OrtCUDAProviderOptionsV2* cuda = nullptr;
-        Ort::ThrowOnError(api.CreateCUDAProviderOptions(&cuda));
-        struct Release { const OrtApi& a; OrtCUDAProviderOptionsV2* c; ~Release() { a.ReleaseCUDAProviderOptions(c); } } release{api, cuda};
-        const std::string id = device.size() > 5 ? device.substr(5) : "0";
-        const char* keys[] = {"device_id"};
-        const char* vals[] = {id.c_str()};
-        Ort::ThrowOnError(api.UpdateCUDAProviderOptions(cuda, keys, vals, 1));
+        struct Release { const OrtApi& a; OrtCUDAProviderOptionsV2*& c; ~Release() { if (c) a.ReleaseCUDAProviderOptions(c); } } release{api, cuda};
         try {
+            Ort::ThrowOnError(api.CreateCUDAProviderOptions(&cuda));
+            const std::string id = device.size() > 5 ? device.substr(5) : "0";
+            const char* keys[] = {"device_id"};
+            const char* vals[] = {id.c_str()};
+            Ort::ThrowOnError(api.UpdateCUDAProviderOptions(cuda, keys, vals, 1));
             so.AppendExecutionProvider_CUDA_V2(*cuda);
             session = Ort::Session(env(), bytes.data(), bytes.size(), so);
         } catch (const Ort::Exception& e) {
-            throw std::runtime_error(std::string("ONNX Runtime on ") + device + ", loading " + path + ": " + e.what());
+            throw std::runtime_error(explain(e.what()));
         }
         Ort::AllocatorWithDefaultOptions alloc;
         for (size_t i = 0; i < session.GetInputCount(); i++) {
@@ -95,6 +123,25 @@ struct OrtModel : Model {
         for (size_t i = 0; i < session.GetOutputCount(); i++) out_names.push_back(session.GetOutputNameAllocated(i, alloc).get());
         for (auto& n : in_names) in_ptrs.push_back(n.c_str());
         for (auto& n : out_names) out_ptrs.push_back(n.c_str());
+        // one run on zeros now: what is missing only at run time (cuDNN is loaded on the first convolution) fails here,
+        // where the caller can still take the CPU instead
+        {
+            std::vector<std::vector<char>> bufs;
+            std::vector<std::vector<int64_t>> shapes;
+            std::vector<Tensor> zero;
+            std::vector<Tensor::Type> types;
+            for (size_t i = 0; i < in_names.size(); i++) {
+                const Ort::TypeInfo ti = session.GetInputTypeInfo(i);     // kept: the shape info below is a view into it
+                const auto info = ti.GetTensorTypeAndShapeInfo();
+                std::vector<int64_t> shape = info.GetShape();
+                for (auto& d : shape) if (d < 1) d = 1;
+                types.push_back(info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 ? Tensor::I64 : Tensor::F32);
+                bufs.emplace_back(count_of(shape) * elem_size(types.back()), 0);
+                shapes.push_back(shape);
+            }
+            for (size_t i = 0; i < bufs.size(); i++) zero.push_back(Tensor{types[i], shapes[i], bufs[i].data()});
+            try { run_now(zero); } catch (const std::exception& e) { throw std::runtime_error(explain(e.what())); }
+        }
         if (batchable) for (int i = 0; i < kWorkers; i++) workers.emplace_back([this] { work(); });
     }
 

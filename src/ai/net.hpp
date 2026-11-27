@@ -12,6 +12,13 @@ namespace kp::ai {
 bool available();                         // this build has OpenVINO or ONNX Runtime
 std::string runtime_version();            // "2026.4.1-..." or ""
 
+// NVIDIA graphics (device CUDA). When it cannot be used (no NVIDIA card or driver, CUDA or cuDNN libraries missing) the
+// models run on the CPU (OpenVINO) instead, and this says why; "" when CUDA was not asked or worked.
+std::string gpu_fallback();
+bool gpu_build();                         // this build has ONNX Runtime
+// whether `device` (CUDA, CUDA:1) opens the model `onnx`: "" if it does, else why not
+std::string gpu_check(const std::string& onnx, const std::string& device);
+
 struct Tensor {
     enum Type { F32, I64 } type = F32;
     std::vector<int64_t> shape;
