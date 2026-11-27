@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -39,7 +40,10 @@ static bool thumbnails_of_another_program(const std::string& dir) {
 ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress) {
     ScanReport rep;
     const auto t0 = Clock::now();
-    const int64_t scan_ms = platform::now_ms();
+    // this scan's mark on every file it sees; what is not marked is gone. Later than the previous scan's even when both
+    // fall in one millisecond (small folders on a fast machine): else a file removed in between kept its mark
+    const int64_t scan_ms = std::max<int64_t>(platform::now_ms(), std::atoll(lib.setting("last_scan_ms", "0").c_str()) + 1);
+    lib.set_setting("last_scan_ms", std::to_string(scan_ms));
     const Tools tools = find_tools();
     const std::string trash = lib.setting("trash_dir");
     const std::vector<std::string> skip = {lib.data(), trash.empty() ? std::string("|") : trash};
