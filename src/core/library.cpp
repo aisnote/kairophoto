@@ -378,10 +378,15 @@ Value Library::query(const Value& f) {
     const int64_t limit = std::clamp<int64_t>(f["limit"].integer(200), 1, 5000), offset = std::max<int64_t>(0, f["offset"].integer(0));
     auto bind_all = [&](Stmt& s) { int i = 1; for (auto& b : binds) { if (b.first) s.bind(i++, int64_t(std::stoll(b.second))); else s.bind(i++, b.second); } };
     std::lock_guard<std::mutex> l(mu_);
-    auto c = db_->prepare(("SELECT COUNT(*), COALESCE(SUM(size),0) FROM files" + where).c_str());
-    bind_all(c);
-    c.step();
-    Value out = Value::object({{"total", c.i64(0)}, {"bytes", c.i64(1)}, {"offset", offset}});
+    Value out = Value::object({{"offset", offset}});
+    // count "0": the files only, not how many there are in all (a scan of everything the filter keeps)
+    if (f["count"].str("1") != "0") {
+        auto c = db_->prepare(("SELECT COUNT(*), COALESCE(SUM(size),0) FROM files" + where).c_str());
+        bind_all(c);
+        c.step();
+        out.set("total", c.i64(0));
+        out.set("bytes", c.i64(1));
+    }
     auto s = db_->prepare((std::string("SELECT ") + kColumns + " FROM files" + where + order + " LIMIT ? OFFSET ?").c_str());
     bind_all(s);
     s.bind(int(binds.size()) + 1, limit).bind(int(binds.size()) + 2, offset);

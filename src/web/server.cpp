@@ -113,7 +113,7 @@ int serve(Library& lib, const ServeOptions& opt) {
     });
     svr.Get("/api/files", [&](const httplib::Request& req, httplib::Response& res) {
         Value f = Value::object();
-        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country"})
+        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country", "count"})
             if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
         for (const char* k : {"limit", "offset", "group", "event", "person"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
         for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
