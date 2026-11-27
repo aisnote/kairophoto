@@ -116,6 +116,9 @@ main { padding:12px 16px 60px; }
 #fslabel.show { opacity:1; }
 /* the tiny picture (32 px) under each tile until its thumbnail comes, which fades in over it */
 .vgrid .tile { background-size:cover; background-position:center; }
+/* by date: a heading over each month, its row of its own (as in Google Photos) */
+.vgrid .mhead { position:absolute; left:0; right:0; display:flex; align-items:flex-end; gap:8px; padding:0 2px 8px; box-sizing:border-box; font-size:15px; font-weight:600; white-space:nowrap; }
+.vgrid .mhead span { color:var(--dim); font-weight:normal; font-size:13px; }
 .vgrid .tile img { opacity:0; transition:opacity .1s; }
 .vgrid .tile img.ld { opacity:1; }
 /* while dragging: the years along the track */
@@ -319,8 +322,57 @@ function layoutGrid() {
   const cols = Math.max(1, Math.floor((W + gap) / (min + gap)));
   const size = (W - (cols - 1) * gap) / cols;
   grid = { cols, size, row:size + gap, gap };
+  buildSections();
   const vg = c.querySelector(".vgrid");
-  if (vg) vg.style.height = Math.ceil(total / cols) * grid.row + "px";
+  if (!vg) return;
+  vg.style.height = gridHeight() + "px";
+  vg.querySelectorAll(".mhead").forEach(e => e.remove());
+  if (secs) vg.insertAdjacentHTML("afterbegin", secs.map(m =>
+    `<div class="mhead" style="top:${m.top}px;height:${HEAD}px">${esc(monthText(m.month))}<span>${m.count}</span></div>`).join(""));
+}
+// Where each file sits. By date, once the months are known (loadTimeline), each month starts a row of its own under
+// its heading; otherwise one row after another. The months' tops are kept, so a file's place and the file at a place
+// are both a binary search.
+const HEAD = 46;                        // a month's heading: its text and the space down to the tiles
+let secs = null;                        // [{ month, start, count, top }], secs.height; null: no headings
+function buildSections() {
+  secs = null;
+  const sort = view.f.sort || $("sort").value;
+  if (!tl || searching() || (sort !== "taken" && sort !== "oldest")) return;
+  const s = [];
+  let y = 0;
+  for (let k = 0; k < tl.months.length; k++) {
+    const start = tl.starts[k], count = Math.min(total, k + 1 < tl.starts.length ? tl.starts[k + 1] : total) - start;
+    if (count <= 0) continue;
+    s.push({ month:tl.months[k], start, count, top:y });
+    y += HEAD + Math.ceil(count / grid.cols) * grid.row;
+  }
+  if (!s.length) return;
+  s.height = y;
+  secs = s;
+}
+function gridHeight() { return secs ? secs.height : Math.ceil(total / grid.cols) * grid.row; }
+function last(arr, ok) {                 // the last k with ok(arr[k]) (ok holds for a prefix), at least 0
+  let lo = 0, hi = arr.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ok(arr[mid])) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+function tileXY(i) {
+  const s = secs ? secs[last(secs, m => m.start <= i)] : null, k = s ? i - s.start : i;
+  return [(k % grid.cols) * (grid.size + grid.gap), (s ? s.top + HEAD : 0) + Math.floor(k / grid.cols) * grid.row];
+}
+// the files of the row at y (within the grid): its first, or with end its last
+function indexAtY(y, end) {
+  let first, lastOf;
+  if (secs) {
+    const s = secs[last(secs, m => m.top <= y)];
+    first = s.start + Math.max(0, Math.floor((y - s.top - HEAD) / grid.row)) * grid.cols;
+    lastOf = s.start + s.count - 1;
+  } else {
+    first = Math.max(0, Math.floor(y / grid.row)) * grid.cols;
+    lastOf = total - 1;
+  }
+  return Math.max(0, Math.min(total - 1, end ? Math.min(lastOf, first + grid.cols - 1) : Math.min(lastOf, first)));
 }
 function loadPage(p) {
   if (pages.has(p)) return pages.get(p);
@@ -368,6 +420,15 @@ async function loadTimeline() {
     let at = 0;
     for (const m of r.months) { months.push(m.month); starts.push(at); at += m.count; }
     tl = { months, starts };
+    const vg = $("content").querySelector(".vgrid");
+    if (flat && vg) {
+      const top = topIn(vg), off = SY() - top, i = off > 0 && total ? indexAtY(off) : -1, dy = i >= 0 ? off - tileXY(i)[1] : 0;
+      layoutGrid();
+      tiles.forEach((el, k) => placeTile(el, k));
+      if (i >= 0) scroller.scrollTop = top + tileXY(i)[1] + dy;
+      renderGrid(true);
+      fsUpdate();
+    }
   } catch (e) {}
 }
 function monthAt(i) {
@@ -382,7 +443,7 @@ function monthAt(i) {
 // the thumb is dragged the new tiles get no picture yet; it comes when the thumb is let go.
 let tiles = new Map(), tilesCols = 0;
 function placeTile(el, i) {
-  const x = (i % grid.cols) * (grid.size + grid.gap), y = Math.floor(i / grid.cols) * grid.row;
+  const [x, y] = tileXY(i);
   el.style.cssText = `left:${x}px;top:${y}px;width:${grid.size}px;height:${grid.size}px`;
 }
 function makeTile(i) {
@@ -411,9 +472,7 @@ function renderGrid(force) {
     tilesCols = grid.cols;
   }
   const top = topIn(vg), y0 = SY();
-  const r0 = Math.max(0, Math.floor((y0 - top) / grid.row) - 4);
-  const r1 = Math.min(Math.ceil(total / grid.cols), Math.ceil((y0 + VH() - top) / grid.row) + 4);
-  const a = r0 * grid.cols, b = Math.min(total, r1 * grid.cols);
+  const a = total ? indexAtY(y0 - top - 4 * grid.row) : 0, b = total ? indexAtY(y0 + VH() - top + 4 * grid.row, true) + 1 : 0;
   for (const [i, el] of tiles) if (i < a || i >= b) { el.remove(); tiles.delete(i); }
   const frag = document.createDocumentFragment();
   for (let i = a; i < b; i++) {
@@ -473,7 +532,7 @@ function fsLabel() {
   if (!flat || !total) { fsl.classList.remove("show"); return; }
   const vg = $("content").querySelector(".vgrid");
   const top = vg ? topIn(vg) : 0;
-  const i = Math.min(total - 1, Math.max(0, Math.floor((SY() + VH() / 3 - top) / grid.row) * grid.cols));
+  const i = indexAtY(SY() + VH() / 3 - top);
   const f = items[i] || fsOne.get(i);
   const sort = view.f.sort || $("sort").value;
   let text = fsl.textContent || "…";
@@ -507,8 +566,7 @@ function fsLabel() {
 function fsRange(top) {
   const r = $("fsrange"), sort = view.f.sort || $("sort").value;
   if (!flat || !total || !tl || (sort !== "taken" && sort !== "oldest")) { r.classList.remove("show"); return; }
-  const a = Math.min(total - 1, Math.max(0, Math.floor((SY() - top) / grid.row) * grid.cols));
-  const b = Math.min(total - 1, Math.max(0, Math.floor((SY() + VH() - top) / grid.row) * grid.cols + grid.cols - 1));
+  const a = indexAtY(SY() - top), b = indexAtY(SY() + VH() - top, true);
   const day = i => items[i] ? (items[i].taken || "").slice(0, 10) : "";
   let x = day(a) || monthAt(a), y = day(b) || monthAt(b);
   if (x > y) [x, y] = [y, x];                      // older first
@@ -538,7 +596,7 @@ function fsYears() {
     const year = tl.months[k].slice(0, 4);
     if (year === lastYear) continue;
     lastYear = year;
-    const y = t.top + (tl.starts[k] / total) * Math.max(0, t.height) + fs.offsetHeight / 2;
+    const y = t.top + (tileXY(tl.starts[k])[1] / Math.max(1, gridHeight())) * Math.max(0, t.height) + fs.offsetHeight / 2;
     if (Math.abs(y - lastY) < 24) continue;
     lastY = y;
     html += `<span style="top:${y}px" data-y="${y}">${year}</span>`;
@@ -581,7 +639,7 @@ function fsDragLoad() {
   const vg = $("content").querySelector(".vgrid");
   if (!vg || !flat) return;
   const top = topIn(vg);
-  const i = Math.min(total - 1, Math.max(0, Math.floor((SY() + VH() / 2 - top) / grid.row) * grid.cols));
+  const i = indexAtY(SY() + VH() / 2 - top);
   if (items[i]) return;
   fsLastLoad = now;
   loadPage(Math.floor(i / PAGE));
