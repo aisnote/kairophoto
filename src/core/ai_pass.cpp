@@ -53,7 +53,15 @@ struct Engine {
 std::mutex g_engine_mu;
 std::unique_ptr<Engine> g_engine;
 
-std::string device_of(Library& lib, const std::string& asked) { return !asked.empty() ? asked : lib.setting("ai_device", "CPU"); }
+// The device: the one asked (--device), else the catalogue's setting, else chosen here: NVIDIA graphics when this build
+// and the models have it (the CPU, without a word, when it then cannot be used), else the CPU.
+std::string device_of(Library& lib, const std::string& asked, bool* automatic = nullptr) {
+    const std::string d = !asked.empty() ? asked : lib.setting("ai_device", "");
+    if (automatic) *automatic = d.empty();
+    if (!d.empty()) return d;
+    const std::string models = ai::available() ? ai::find_models(lib.data()) : "";
+    return ai::gpu_build() && !models.empty() && platform::exists(models + platform::native("/clip/image.onnx")) ? "CUDA" : "CPU";
+}
 
 Engine& engine(Library& lib, const std::string& device) {
     std::lock_guard<std::mutex> l(g_engine_mu);
@@ -187,7 +195,7 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
 AiReport ai_status(Library& lib) {
     AiReport r;
     r.runtime = ai::runtime_version();
-    r.device = device_of(lib, "");
+    r.device = device_of(lib, "", &r.automatic);
     r.models = ai::available() ? ai::find_models(lib.data()) : "";
     r.available = ai::available() && !r.models.empty();
     if (!ai::available()) r.why_not = "this build has no AI runtime (OpenVINO, ONNX Runtime)";
@@ -200,14 +208,16 @@ std::vector<float> text_embedding(Library& lib, const std::string& text) { retur
 // device CUDA that fell back to the CPU: said so in the report
 static void note_fallback(AiReport& rep) {
     rep.fallback = ai::gpu_fallback();
-    if (!rep.fallback.empty()) rep.device = "CPU";
+    if (rep.fallback.empty()) return;
+    rep.device = "CPU";
+    if (rep.automatic) rep.fallback.clear();                        // chosen here, not asked: nothing to warn about
 }
 
 AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(const AiProgress&)>& progress) {
     AiReport rep = ai_status(lib);
     const auto t0 = Clock::now();
     if (!rep.available) return rep;
-    rep.device = device_of(lib, opt.device);
+    rep.device = device_of(lib, opt.device, &rep.automatic);
     std::vector<AiTodo> todo = lib.ai_todo();
     rep.todo = int64_t(todo.size());
     Engine& eng = engine(lib, rep.device);

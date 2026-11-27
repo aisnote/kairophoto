@@ -94,6 +94,9 @@ Not done: F6 move, F8 delete, VSS for files in use.
   switches that model and all later ones of the process to the CPU, and `ai` / `doctor` say so in plain words
   ("no NVIDIA graphics card found", "cuDNN 9 for CUDA 13 not found (libcudnn.so.9)"). Tested all four on this machine
   (CUDA_VISIBLE_DEVICES=, no LD_LIBRARY_PATH, provider .so hidden): 152 pictures/s on the CPU, 0 errors.
+- The default device (none set, or `config device default`): CUDA when the build has ONNX Runtime and the models have
+  clip/image.onnx, else the CPU; a default that cannot use the GPU goes to the CPU without a warning (only an asked
+  CUDA warns). Windows builds (no ONNX Runtime) keep the CPU.
 
 ## Testing tips that worked
 

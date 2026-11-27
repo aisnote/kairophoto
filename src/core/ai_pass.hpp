@@ -19,7 +19,8 @@ struct AiProgress { int64_t todo = 0, done = 0, errors = 0; double seconds = 0; 
 struct AiReport {
     bool available = false;              // OpenVINO in this build and the models found
     std::string why_not, models, device, runtime;
-    std::string fallback;                // device CUDA not usable: why (device then says CPU)
+    std::string fallback;                // device CUDA asked and not usable: why (device then says CPU)
+    bool automatic = false;              // no device asked or set: chosen by this build and machine
     int64_t todo = 0, done = 0, errors = 0;
     double seconds = 0, load_seconds = 0;
     bool stopped = false;

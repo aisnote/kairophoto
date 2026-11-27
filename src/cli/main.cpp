@@ -421,18 +421,20 @@ int cmd_config(int argc, char** argv) {
     }
     if (a.pos.size() == 2 && a.pos[0] == "device") {
         const std::string d = a.pos[1];
-        if (d != "CPU" && d != "GPU" && d != "NPU" && d != "AUTO" && d != "CUDA" && d.rfind("CUDA:", 0) != 0)
-            throw Usage("device: CPU, GPU (Intel graphics), NPU, AUTO or CUDA (NVIDIA graphics; CUDA:1 the second card)");
-        lib.set_setting("ai_device", d);
-        emit(Value::object({{"ai_device", d}}), "AI device: " + d + "\n");
+        if (d != "CPU" && d != "GPU" && d != "NPU" && d != "AUTO" && d != "CUDA" && d.rfind("CUDA:", 0) != 0 && d != "default")
+            throw Usage("device: CPU, GPU (Intel graphics), NPU, AUTO, CUDA (NVIDIA graphics; CUDA:1 the second card), or default "
+                        "(NVIDIA graphics when usable, else the CPU)");
+        lib.set_setting("ai_device", d == "default" ? "" : d);
+        emit(Value::object({{"ai_device", d == "default" ? "" : d}}),
+             "AI device: " + (d == "default" ? std::string("default (NVIDIA graphics when usable, else the CPU)") : d) + "\n");
         return 0;
     }
     if (a.pos.empty() || (a.pos.size() == 1 && a.pos[0] == "show")) {
-        Value v = Value::object({{"catalogue", lib.data()}, {"trash_dir", lib.setting("trash_dir")}, {"ai_device", lib.setting("ai_device", "CPU")}});
+        Value v = Value::object({{"catalogue", lib.data()}, {"trash_dir", lib.setting("trash_dir")}, {"ai_device", lib.setting("ai_device", "")}});
         emit(v, "catalogue: " + lib.data() + "\ntrash folder: " + (lib.setting("trash_dir").empty() ? "(not set)" : lib.setting("trash_dir")) + "\n");
         return 0;
     }
-    throw Usage("kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA | config show");
+    throw Usage("kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA|default | config show");
 }
 
 int cmd_serve(int argc, char** argv) {
@@ -463,13 +465,14 @@ int cmd_doctor(int argc, char** argv) {
         Library lib = open_library(a);
         AiReport ar = ai_status(lib);
         add("AI (" + (ar.runtime.empty() ? std::string("no runtime in this build") : ar.runtime) + ")", ar.available,
-            ar.available ? "models " + ar.models + ", device " + ar.device : ar.why_not);
+            ar.available ? "models " + ar.models + ", device " + ar.device + (ar.automatic ? " (default: no device set)" : "") : ar.why_not);
         // NVIDIA graphics: tried on the CLIP image encoder. Not usable while asked: the AI runs on the CPU instead
         const std::string onnx = ar.models + platform::native("/clip/image.onnx");
         if (ar.available && ai::gpu_build() && platform::exists(onnx)) {
-            const bool asked = ar.device == "CUDA" || ar.device.rfind("CUDA:", 0) == 0;
-            const std::string why = ai::gpu_check(onnx, asked ? ar.device : "CUDA");
-            if (why.empty()) add("NVIDIA graphics (CUDA)", true, asked ? "in use" : "usable: kairophoto config device CUDA");
+            // asked: set to CUDA (a FAIL when it cannot be used); else the default picks it when usable, or the CPU was set
+            const bool cuda = ar.device == "CUDA" || ar.device.rfind("CUDA:", 0) == 0, asked = cuda && !ar.automatic;
+            const std::string why = ai::gpu_check(onnx, cuda ? ar.device : "CUDA");
+            if (why.empty()) add("NVIDIA graphics (CUDA)", true, cuda ? (asked ? "in use" : "in use (the default)") : "usable: kairophoto config device default");
             else add("NVIDIA graphics (CUDA)", !asked, (asked ? "not usable, the AI falls back to the CPU: " : "not usable here, the AI uses the CPU: ") + why);
         }
         if (ar.available) {
@@ -504,7 +507,7 @@ const Command kCommands[] = {
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
     {"restore", "move files back from the trash folder", "kairophoto restore <id>... [--dry-run] [--json]"},
-    {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA | config show [--json]"},
+    {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA|default | config show [--json]"},
     {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0]"},
     {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
 };
