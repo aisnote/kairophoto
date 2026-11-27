@@ -113,11 +113,20 @@ int serve(Library& lib, const ServeOptions& opt) {
     });
     svr.Get("/api/files", [&](const httplib::Request& req, httplib::Response& res) {
         Value f = Value::object();
-        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country", "count"})
+        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country", "count", "tiny"})
             if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
         for (const char* k : {"limit", "offset", "group", "event", "person"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
         for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
         send_json(res, lib.query(f));
+    });
+    // how many files each month holds, for the files of a filter (the fast-scroll thumb: the month at any place at once)
+    svr.Get("/api/timeline", [&](const httplib::Request& req, httplib::Response& res) {
+        Value f = Value::object();
+        for (const char* k : {"category", "kind", "flag", "q", "from", "to", "sort", "status", "place", "country"})
+            if (req.has_param(k) && !req.get_param_value(k).empty()) f.set(k, req.get_param_value(k));
+        for (const char* k : {"group", "event", "person"}) if (req.has_param(k)) f.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
+        for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
+        send_json(res, lib.timeline(f));
     });
     svr.Get(R"(/api/file/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
         Value v = lib.file(std::atoll(req.matches[1].str().c_str()));
@@ -209,12 +218,18 @@ int serve(Library& lib, const ServeOptions& opt) {
     svr.Post("/api/trash", change(true));
     svr.Post("/api/restore", change(false));
 
+    // the tiny pictures still missing, made in the background (some minutes for 100 000 files, once)
+    std::atomic<bool> stop_tinies{false};
+    std::thread tinies([&] { lib.make_tinies(&stop_tinies); });
     std::printf("KairoPhoto: the catalogue at %s\nopen one of these in a browser on this network (the link carries the access token):\n", lib.data().c_str());
     std::printf("  http://127.0.0.1:%d/?t=%s\n", opt.port, token.c_str());
     if (opt.host == "0.0.0.0") for (auto& a : platform::lan_addresses()) std::printf("  http://%s:%d/?t=%s\n", a.c_str(), opt.port, token.c_str());
     std::printf("Ctrl+C stops it.\n");
     std::fflush(stdout);
-    if (!svr.listen(opt.host, opt.port)) { std::fprintf(stderr, "kairophoto: cannot listen on %s:%d (in use?)\n", opt.host.c_str(), opt.port); return 1; }
+    const bool listened = svr.listen(opt.host, opt.port);
+    stop_tinies = true;
+    tinies.join();
+    if (!listened) { std::fprintf(stderr, "kairophoto: cannot listen on %s:%d (in use?)\n", opt.host.c_str(), opt.port); return 1; }
     return 0;
 }
 

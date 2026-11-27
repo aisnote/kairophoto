@@ -1,6 +1,7 @@
 // library.hpp — the catalogue: one SQLite database (files, roots, groups, the trash log) and the thumbnails beside it.
 // The photos and videos themselves are only read, never moved, except by trash() and restore() on request.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -129,7 +130,15 @@ class Library {
 
     // queries (the command line and the web page): a filter as JSON {category, flag, group, suggest, status, q, from, to,
     // kind, sort, limit, offset}; returns {total, files:[...]}
-    json::Value query(const json::Value& filter);
+    json::Value query(const json::Value& filter);          // with "tiny": each file's tiny picture too (see tiny())
+    // How many files of a filter each month holds, in the filter's order (taken: newest first, oldest: oldest first):
+    // {months:[{month:"2024-12", count}]}; other orders: {months:[]} (no months to show)
+    json::Value timeline(const json::Value& filter);
+    // A picture of about 32 pixels made from the thumbnail (a few hundred bytes of WebP): shown, blurred, while scrolling
+    // fast, before the thumbnail. Made once and kept in the catalogue. "" when there is no thumbnail.
+    std::string tiny(int64_t id);
+    // makes the tiny pictures still missing (the web server, in the background); returns how many
+    int64_t make_tinies(std::atomic<bool>* stop);
     json::Value file(int64_t id);
     json::Value groups(const std::string& kind, int limit, int offset);   // kind: exact | similar | "" both
     // events: pictures taken close together in time (and place), newest first; those of at least min_count files
@@ -161,6 +170,9 @@ class Library {
   private:
     std::string setting_unlocked(const std::string& key, const std::string& fallback = "");
     void add_column(const char* table, const char* column, const char* type);
+    // the WHERE of a filter (query(), timeline()), its values to bind: (0 text | 1 integer, value)
+    static std::string where_of(const json::Value& f, std::vector<std::pair<int, std::string>>& binds);
+    std::string tiny_unlocked(int64_t id, const std::string& thumb);
     // after regroup (events.cpp): the place of each picture with GPS, then the events
     void assign_places_unlocked();
     void regroup_events_unlocked();

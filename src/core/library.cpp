@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <unordered_set>
+#include "core/image.hpp"
 #include "core/places.hpp"
 #include "platform/platform.hpp"
 
@@ -65,6 +66,7 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "country", "TEXT");               // ISO code
     add_column("files", "event_id", "INTEGER");
     add_column("files", "face_version", "INTEGER");
+    add_column("files", "tiny", "BLOB");                    // tiny(): a 32-pixel picture made from the thumbnail
     db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
     if (setting("schema").empty()) set_setting("schema", "1");
 }
@@ -138,7 +140,7 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
   brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
   category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
   seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL,
-  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL, face_version=NULL
+  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL, face_version=NULL, tiny=NULL
 )SQL");
     const int64_t now = platform::now_ms();
     for (auto& f : batch) {
@@ -341,9 +343,8 @@ static Value row_json(Stmt& s) {
     return o;
 }
 
-Value Library::query(const Value& f) {
+std::string Library::where_of(const Value& f, std::vector<std::pair<int, std::string>>& binds) {
     std::string where = " WHERE 1=1";
-    std::vector<std::pair<int, std::string>> binds;          // 0: text, 1: integer (as text)
     const std::string status = f["status"].str("ok");
     if (status != "all") { where += " AND status=?"; binds.push_back({0, status}); }
     if (f.has("category")) { where += " AND category=?"; binds.push_back({0, f["category"].str()}); }
@@ -372,11 +373,37 @@ Value Library::query(const Value& f) {
         for (size_t i = 0; i < f["ids"].size(); i++) { where += i ? ",?" : "?"; binds.push_back({1, std::to_string(f["ids"][i].integer())}); }
         where += ")";
     }
+    return where;
+}
+
+static void bind_values(Stmt& s, const std::vector<std::pair<int, std::string>>& binds) {
+    int i = 1;
+    for (auto& b : binds) { if (b.first) s.bind(i++, int64_t(std::stoll(b.second))); else s.bind(i++, b.second); }
+}
+
+static std::string base64(const std::string& in) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < in.size(); i += 3) {
+        const uint32_t n = (uint32_t(uint8_t(in[i])) << 16) | (i + 1 < in.size() ? uint32_t(uint8_t(in[i + 1])) << 8 : 0) |
+                           (i + 2 < in.size() ? uint32_t(uint8_t(in[i + 2])) : 0);
+        out += t[(n >> 18) & 63];
+        out += t[(n >> 12) & 63];
+        out += i + 1 < in.size() ? t[(n >> 6) & 63] : '=';
+        out += i + 2 < in.size() ? t[n & 63] : '=';
+    }
+    return out;
+}
+
+Value Library::query(const Value& f) {
+    std::vector<std::pair<int, std::string>> binds;          // 0: text, 1: integer (as text)
+    const std::string where = where_of(f, binds);
     const std::string sort = f["sort"].str("taken");
     const std::string order = sort == "size" ? " ORDER BY size DESC" : sort == "path" ? " ORDER BY path" : sort == "oldest" ? " ORDER BY taken, id" : sort == "group" ? " ORDER BY group_id, best DESC, taken"
                                                                                                                           : " ORDER BY taken DESC, id DESC";
     const int64_t limit = std::clamp<int64_t>(f["limit"].integer(200), 1, 5000), offset = std::max<int64_t>(0, f["offset"].integer(0));
-    auto bind_all = [&](Stmt& s) { int i = 1; for (auto& b : binds) { if (b.first) s.bind(i++, int64_t(std::stoll(b.second))); else s.bind(i++, b.second); } };
+    auto bind_all = [&](Stmt& s) { bind_values(s, binds); };
     std::lock_guard<std::mutex> l(mu_);
     Value out = Value::object({{"offset", offset}});
     // count "0": the files only, not how many there are in all (a scan of everything the filter keeps)
@@ -392,8 +419,88 @@ Value Library::query(const Value& f) {
     s.bind(int(binds.size()) + 1, limit).bind(int(binds.size()) + 2, offset);
     Value files = Value::array();
     while (s.step()) files.push(row_json(s));
+    if (f["tiny"].boolean() || f["tiny"].str() == "1") {
+        // only those already made (make_tinies() does the rest in the background): making 300 here held the page up
+        Value with = Value::array();
+        auto ts = db_->prepare("SELECT tiny FROM files WHERE id=?");
+        for (auto& x : files.items()) {
+            Value r = x;
+            ts.bind(1, r["id"].integer());
+            const std::string t = ts.step() && !ts.null(0) ? ts.blob(0) : std::string();
+            ts.reset();
+            if (!t.empty()) r.set("tiny", "data:image/webp;base64," + base64(t));
+            with.push(r);
+        }
+        files = with;
+    }
     out.set("files", files);
     return out;
+}
+
+Value Library::timeline(const Value& f) {
+    const std::string sort = f["sort"].str("taken");
+    Value months = Value::array();
+    if (sort != "taken" && sort != "oldest") return Value::object({{"months", months}});
+    std::vector<std::pair<int, std::string>> binds;
+    const std::string where = where_of(f, binds);
+    std::lock_guard<std::mutex> l(mu_);
+    auto s = db_->prepare(("SELECT substr(taken_text,1,7) AS m, COUNT(*) FROM files" + where + " GROUP BY m ORDER BY m" +
+                           (sort == "oldest" ? "" : " DESC")).c_str());
+    bind_values(s, binds);
+    while (s.step()) months.push(Value::object({{"month", s.text(0)}, {"count", s.i64(1)}}));
+    return Value::object({{"months", months}});
+}
+
+// 32 pixels on the long side, WebP at quality 40: 300 to 600 bytes
+static std::string make_tiny(const std::string& thumb_path) {
+    std::string bytes, err;
+    if (!platform::read_file(thumb_path, bytes, err)) return "";
+    Decoded d;
+    if (!decode_small("webp", bytes, 32, d, err)) return "";
+    return encode_webp(resize_fit(d.img, 32), 40.f);
+}
+
+std::string Library::tiny_unlocked(int64_t id, const std::string& thumb) {
+    auto s = db_->prepare("SELECT tiny FROM files WHERE id=?");
+    s.bind(1, id);
+    if (s.step() && !s.null(0)) return s.blob(0);
+    if (thumb.empty()) return "";
+    const std::string t = make_tiny(thumb_path(thumb));
+    if (!t.empty()) { auto u = db_->prepare("UPDATE files SET tiny=? WHERE id=?"); u.bind_blob(1, t); u.bind(2, id); u.run(); }
+    return t;
+}
+
+std::string Library::tiny(int64_t id) {
+    std::lock_guard<std::mutex> l(mu_);
+    auto s = db_->prepare("SELECT thumb FROM files WHERE id=?");
+    s.bind(1, id);
+    return s.step() ? tiny_unlocked(id, s.text(0)) : "";
+}
+
+int64_t Library::make_tinies(std::atomic<bool>* stop) {
+    std::vector<std::pair<int64_t, std::string>> todo;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto s = db_->prepare("SELECT id, thumb FROM files WHERE tiny IS NULL AND thumb<>'' AND status IN ('ok','trashed') ORDER BY taken DESC");
+        while (s.step()) todo.push_back({s.i64(0), s.text(1)});
+    }
+    int64_t made = 0;
+    // made without the lock (reading and encoding), written a few hundred at a time
+    for (size_t from = 0; from < todo.size(); from += 200) {
+        if (stop && stop->load()) break;
+        std::vector<std::pair<int64_t, std::string>> batch;
+        for (size_t i = from; i < todo.size() && i < from + 200; i++) {
+            std::string t = make_tiny(thumb_path(todo[i].second));
+            if (!t.empty()) batch.push_back({todo[i].first, std::move(t)});
+        }
+        std::lock_guard<std::mutex> l(mu_);
+        Transaction tr(*db_);
+        auto u = db_->prepare("UPDATE files SET tiny=? WHERE id=? AND tiny IS NULL");
+        for (auto& [id, t] : batch) { u.bind_blob(1, t); u.bind(2, id); u.run(); }
+        tr.commit();
+        made += int64_t(batch.size());
+    }
+    return made;
 }
 
 Value Library::file(int64_t id) {
