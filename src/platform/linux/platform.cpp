@@ -206,7 +206,8 @@ std::string exe_dir() {
     return cut == std::string::npos ? s : (cut ? s.substr(0, cut) : "/");
 }
 std::string find_program(const std::string& name) {
-    for (const std::string& p : {exe_dir() + "/" + name, exe_dir() + "/ffmpeg/" + name}) if (::access(p.c_str(), X_OK) == 0) return p;
+    // a file, not the folder: next to the program, "ffmpeg" is also the folder get-ffmpeg.sh fills
+    for (const std::string& p : {exe_dir() + "/" + name, exe_dir() + "/ffmpeg/" + name}) if (::access(p.c_str(), X_OK) == 0 && !is_dir(p)) return p;
     const char* path = std::getenv("PATH");
     std::string all = path ? path : "/usr/local/bin:/usr/bin:/bin";
     size_t i = 0;

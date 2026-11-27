@@ -22,8 +22,8 @@ move; never pass `--yes` to `trash --suggested` without the user's go-ahead.
 | `config trash <folder>` / `config show` | `{trash_dir}` / `{catalogue, trash_dir}` |
 | `doctor` | `{ok, checks[{check, ok, detail}]}` |
 | `search <text> [--limit N] [filters]` | `{text, searched, files[... score]}`: pictures by what they show (Chinese or English), best first |
-| `ai [--threads N] [--device CPU\|GPU\|NPU\|AUTO]` | `{available, todo, done, errors, seconds, device, models}`; `scan` runs it too (unless `--no-ai`) and reports it as `ai` |
-| `config device CPU\|GPU\|NPU\|AUTO` | `{ai_device}` |
+| `ai [--threads N] [--device CPU\|GPU\|NPU\|AUTO\|CUDA]` | `{available, todo, done, errors, seconds, device, models, fallback?}`; `scan` runs it too (unless `--no-ai`) and reports it as `ai`. `fallback`: CUDA was asked but could not be used (why); the CPU did the work |
+| `config device CPU\|GPU\|NPU\|AUTO\|CUDA\|default` | `{ai_device}`; `default` (or none set): NVIDIA graphics (CUDA, Linux build with the CUDA add-on) when usable, else the CPU. GPU/NPU/AUTO: Intel devices through OpenVINO |
 | `people [--min 2] [--hidden]` | `{persons, faces, list[{person, name?, files, faces, cover, hidden}]}`: faces sorted by who they are, most pictures first |
 | `people name <id> <name>` / `people merge <id> <into>` / `people hide\|show <id>` / `people not <face-id>` | `{ok}`; merges and "not this person" are kept by later sorting |
 | `events [--min 3]` | `{events, list[{event, start, end, count, photos, videos, cover, place?, places[]}]}`: pictures taken close together (6 h gaps; 2 h when the place changes) |
