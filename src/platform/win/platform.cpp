@@ -188,6 +188,75 @@ bool move_file(const std::string& from, const std::string& to, std::string& erro
     return true;
 }
 
+static HANDLE open_read(const std::string& path, DWORD flags) {
+    return CreateFileW(longw(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr);
+}
+
+int same_file(const std::string& a, const std::string& b) {
+    HANDLE ha = open_read(a, 0), hb = open_read(b, 0);
+    int r = -1;
+    BY_HANDLE_FILE_INFORMATION ia, ib;
+    if (ha != INVALID_HANDLE_VALUE && hb != INVALID_HANDLE_VALUE && GetFileInformationByHandle(ha, &ia) && GetFileInformationByHandle(hb, &ib))
+        r = ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber && ia.nFileIndexHigh == ib.nFileIndexHigh && ia.nFileIndexLow == ib.nFileIndexLow;
+    if (ha != INVALID_HANDLE_VALUE) CloseHandle(ha);
+    if (hb != INVALID_HANDLE_VALUE) CloseHandle(hb);
+    return r;
+}
+
+int same_bytes(const std::string& a, const std::string& b, std::string& error) {
+    HANDLE ha = open_read(a, FILE_FLAG_SEQUENTIAL_SCAN);
+    if (ha == INVALID_HANDLE_VALUE) { error = "cannot read " + a + ": " + last_error(); return -1; }
+    HANDLE hb = open_read(b, FILE_FLAG_SEQUENTIAL_SCAN);
+    if (hb == INVALID_HANDLE_VALUE) { error = "cannot read " + b + ": " + last_error(); CloseHandle(ha); return -1; }
+    int r = -1;
+    LARGE_INTEGER sa, sb;
+    if (!GetFileSizeEx(ha, &sa) || !GetFileSizeEx(hb, &sb)) error = last_error();
+    else if (sa.QuadPart != sb.QuadPart) r = 0;
+    else {
+        const DWORD chunk = DWORD(4) << 20;
+        std::string ba(chunk, '\0'), bb(chunk, '\0');
+        int64_t left = sa.QuadPart;
+        r = 1;
+        while (left > 0) {
+            DWORD ga = 0, gb = 0;
+            const DWORD want = DWORD(std::min<int64_t>(left, chunk));
+            if (!ReadFile(ha, ba.data(), want, &ga, nullptr) || !ReadFile(hb, bb.data(), want, &gb, nullptr)) { error = last_error(); r = -1; break; }
+            if (ga != want || gb != want) { error = "a file changed while it was read"; r = -1; break; }
+            if (std::memcmp(ba.data(), bb.data(), want) != 0) { r = 0; break; }
+            left -= want;
+        }
+    }
+    CloseHandle(ha);
+    CloseHandle(hb);
+    return r;
+}
+
+static int remove_empty_below(const std::wstring& dir, bool& empty) {
+    int removed = 0;
+    empty = true;
+    WIN32_FIND_DATAW d;
+    HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &d, FindExSearchNameMatch, nullptr, 0);
+    if (h == INVALID_HANDLE_VALUE) { empty = false; return 0; }
+    do {
+        if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
+        if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            const std::wstring sub = dir + L"\\" + d.cFileName;
+            bool sub_empty = false;
+            removed += remove_empty_below(sub, sub_empty);
+            if (sub_empty && RemoveDirectoryW(sub.c_str())) removed++;
+            else empty = false;
+        } else empty = false;
+    } while (FindNextFileW(h, &d));
+    FindClose(h);
+    return removed;
+}
+int remove_empty_dirs(const std::string& root) {
+    bool empty = false;
+    std::wstring w = longw(absolute(root));
+    while (!w.empty() && w.back() == L'\\') w.pop_back();
+    return remove_empty_below(w, empty);
+}
+
 std::string data_dir() {
     wchar_t buf[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);

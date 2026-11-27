@@ -192,6 +192,82 @@ bool move_file(const std::string& from, const std::string& to, std::string& erro
     return true;
 }
 
+int same_file(const std::string& a, const std::string& b) {
+    struct stat sa, sb;
+    if (::stat(a.c_str(), &sa) != 0 || ::stat(b.c_str(), &sb) != 0) return -1;
+    return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+int same_bytes(const std::string& a, const std::string& b, std::string& error) {
+    const int fa = ::open(a.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fa < 0) { error = "cannot read " + a + ": " + err_text(errno); return -1; }
+    const int fb = ::open(b.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fb < 0) { error = "cannot read " + b + ": " + err_text(errno); ::close(fa); return -1; }
+    posix_fadvise(fa, 0, 0, POSIX_FADV_SEQUENTIAL);
+    posix_fadvise(fb, 0, 0, POSIX_FADV_SEQUENTIAL);
+    int r = -1;
+    struct stat sa, sb;
+    if (::fstat(fa, &sa) != 0 || ::fstat(fb, &sb) != 0) error = err_text(errno);
+    else if (sa.st_size != sb.st_size) r = 0;
+    else {
+        const size_t chunk = size_t(4) << 20;
+        std::string ba(chunk, '\0'), bb(chunk, '\0');
+        int64_t left = sa.st_size;
+        r = 1;
+        // reads the whole `want` bytes (a read may return fewer)
+        auto full = [](int fd, char* p, size_t want) -> ssize_t {
+            size_t got = 0;
+            while (got < want) {
+                const ssize_t n = ::read(fd, p + got, want - got);
+                if (n < 0) { if (errno == EINTR) continue; return -1; }
+                if (n == 0) break;
+                got += size_t(n);
+            }
+            return ssize_t(got);
+        };
+        while (left > 0) {
+            const size_t want = size_t(std::min<int64_t>(left, int64_t(chunk)));
+            const ssize_t ga = full(fa, ba.data(), want), gb = full(fb, bb.data(), want);
+            if (ga < 0 || gb < 0) { error = err_text(errno); r = -1; break; }
+            if (size_t(ga) != want || size_t(gb) != want) { error = "a file changed while it was read"; r = -1; break; }
+            if (std::memcmp(ba.data(), bb.data(), want) != 0) { r = 0; break; }
+            left -= int64_t(want);
+        }
+    }
+    ::close(fa);
+    ::close(fb);
+    return r;
+}
+
+static int remove_empty_below(const std::string& dir, bool& empty) {
+    int removed = 0;
+    empty = true;
+    DIR* d = ::opendir(dir.c_str());
+    if (!d) { empty = false; return 0; }
+    std::vector<std::string> subs;
+    while (struct dirent* e = ::readdir(d)) {
+        if (!std::strcmp(e->d_name, ".") || !std::strcmp(e->d_name, "..")) continue;
+        const std::string p = dir + "/" + e->d_name;
+        struct stat st;
+        if (::lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) subs.push_back(p);     // links are not followed
+        else empty = false;
+    }
+    ::closedir(d);
+    for (auto& s : subs) {
+        bool sub_empty = false;
+        removed += remove_empty_below(s, sub_empty);
+        if (sub_empty && ::rmdir(s.c_str()) == 0) removed++;
+        else empty = false;
+    }
+    return removed;
+}
+int remove_empty_dirs(const std::string& root) {
+    bool empty = false;
+    std::string r = absolute(root);
+    while (r.size() > 1 && r.back() == '/') r.pop_back();
+    return remove_empty_below(r, empty);
+}
+
 std::string data_dir() {
     if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x) return std::string(x) + "/KairoPhoto";
     if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.local/share/KairoPhoto";

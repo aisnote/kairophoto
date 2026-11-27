@@ -270,6 +270,64 @@ int main(int argc, char** argv) {
         fs::remove(photos + platform::native("/other.jpg"));
         ScanReport r4 = scan(lib, o, nullptr);
         CHECK(r4.missing == 1);
+
+        // one click for the extra exact copies: only what is truly a second copy moves
+        write_jpeg(photos + platform::native("/c.jpg"), make_picture(1600, 1200, 31), 90);
+        fs::create_hard_link(photos + platform::native("/c.jpg"), photos + platform::native("/sub/c link.jpg"));            // one file, two paths: not a copy
+        scan(lib, o, nullptr);
+        auto plan = lib.trash_copies(true, 0, 0);
+        CHECK(plan["groups"].integer() == 3);                                             // a (inside a similar group), b, c
+        CHECK(plan["files"].integer() == 3);
+        {
+            // b's copy changes after the scan, its size kept: the catalogue still thinks it a copy
+            std::string bytes, err;
+            platform::read_file(photos + platform::native("/sub/b copy.jpg"), bytes, err);
+            bytes[bytes.size() / 2] ^= 0x55;
+            platform::write_file_atomic(photos + platform::native("/sub/b copy.jpg"), bytes.data(), bytes.size(), err);
+        }
+        auto tc = lib.trash_copies(false, 0, 60000);
+        CHECK(tc["checked"].integer() == 3);
+        CHECK(tc["moved"].integer() == 1);
+        CHECK(tc["next"].integer() == 0);
+        CHECK(tc["skipped"].size() == 2);
+        for (auto& x : tc["skipped"].items()) std::printf("  left: %s (%s)\n", x["path"].str().c_str(), x["error"].str().c_str());
+        CHECK(platform::exists(photos + platform::native("/a.jpg")) && !platform::exists(photos + platform::native("/sub/a copy.jpg")));
+        CHECK(platform::exists(trash + platform::native("/photos/sub/a copy.jpg")));
+        CHECK(platform::exists(photos + platform::native("/sub/b copy.jpg")) && platform::exists(photos + platform::native("/sub/c link.jpg")));
+        CHECK(lib.trash_copies(true, 0, 0)["files"].integer() == 2);                     // the two left, nothing else
+
+        // emptying the trash: by default only copies of a file still kept, checked again
+        int64_t pocket = 0, link = 0;
+        const json::Value now = lib.query(json::Value::object({{"limit", int64_t(100)}}));
+        for (auto& f : now["files"].items()) {
+            if (f["rel"].str() == "pocket.jpg") pocket = f["id"].integer();
+            if (f["rel"].str() == platform::native("sub/c link.jpg")) link = f["id"].integer();
+        }
+        CHECK(pocket && link);
+        lib.trash({pocket, link}, false);                                                 // not copies of anything else kept
+        auto et0 = lib.empty_trash(false, true, 0, 0);
+        CHECK(et0["files"].integer() == 3);
+        CHECK(et0["copies"].integer() == 2);                                              // a copy, and c link by its hash
+        fs::rename(photos + platform::native("/a.jpg"), dir + platform::native("/a away.jpg"));                             // the kept one is gone: its copy stays
+        auto et1 = lib.empty_trash(false, false, 0, 60000);
+        CHECK(et1["deleted"].integer() == 0);
+        CHECK(platform::exists(trash + platform::native("/photos/sub/a copy.jpg")));
+        fs::rename(dir + platform::native("/a away.jpg"), photos + platform::native("/a.jpg"));
+        auto et2 = lib.empty_trash(false, false, 0, 60000);
+        CHECK(et2["deleted"].integer() == 1);
+        CHECK(!platform::exists(trash + platform::native("/photos/sub/a copy.jpg")));
+        CHECK(platform::exists(photos + platform::native("/a.jpg")));
+        CHECK(platform::exists(trash + platform::native("/photos/pocket.jpg")) && platform::exists(trash + platform::native("/photos/sub/c link.jpg")));
+        CHECK(lib.query(json::Value::object({{"status", "trashed"}}))["total"].integer() == 2);
+        // --all: the rest too, and the folders left empty
+        auto et3 = lib.empty_trash(true, false, 0, 60000);
+        CHECK(et3["deleted"].integer() == 2);
+        CHECK(lib.query(json::Value::object({{"status", "trashed"}}))["total"].integer() == 0);
+        CHECK(platform::exists(photos + platform::native("/c.jpg")));
+        int left = 0;
+        platform::walk(trash, {}, [&](const platform::DirEntry&) { left++; }, [](const std::string&, const std::string&) {});
+        CHECK(left == 0);
+        CHECK(!platform::exists(trash + platform::native("/photos/sub")));
     }
     std::error_code ec;
     fs::remove_all(dir, ec);

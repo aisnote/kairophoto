@@ -46,6 +46,14 @@ bool write_file_atomic(const std::string& path, const void* data, size_t size, s
 // original removed. Never overwrites: false when `to` exists.
 bool move_file(const std::string& from, const std::string& to, std::string& error);
 
+// Whether two paths name one file on disk (the same file through another spelling, a subst drive, a junction, a
+// symbolic or hard link): 1 yes, 0 no, -1 cannot tell (one cannot be opened).
+int same_file(const std::string& a, const std::string& b);
+// Both files read through and compared byte for byte: 1 the same bytes, 0 different, -1 cannot tell (`error` says why).
+int same_bytes(const std::string& a, const std::string& b, std::string& error);
+// Folders under `root` (not root itself) left empty: removed, deepest first. Returns how many.
+int remove_empty_dirs(const std::string& root);
+
 std::string data_dir();                                         // %LOCALAPPDATA%\KairoPhoto
 std::string exe_dir();
 std::string find_program(const std::string& name);              // next to this program, in its ffmpeg folder, then PATH; "" if none

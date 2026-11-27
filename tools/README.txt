@@ -19,6 +19,8 @@ Start:
 
 The catalogue lives in %LOCALAPPDATA%\KairoPhoto (--data to choose another). kairophoto doctor checks everything.
   kairophoto people / events / places / dupes / search "sunset at the beach"
+  kairophoto trash --copies --dry-run    every extra exact copy (each checked byte for byte first); then --yes to move them
+  kairophoto empty-trash --dry-run       delete for good the copies in the trash (--all: everything); then --yes
 
 With Claude Code: open a terminal in this folder and run claude; CLAUDE.md and AGENTS.md tell it how to use KairoPhoto.
 To drive it from your phone: claude remote-control (see https://aisnote.github.io/kairophoto-app/).
@@ -41,6 +43,8 @@ To drive it from your phone: claude remote-control (see https://aisnote.github.i
 
 目录库在 %LOCALAPPDATA%\KairoPhoto（可用 --data 指定）。kairophoto doctor 检查一切是否就绪。
   kairophoto people / events / places / dupes / search "海边的日落"
+  kairophoto trash --copies --dry-run    所有多余的完全相同副本（移动前逐字节核对）；确认后加 --yes 移到回收站
+  kairophoto empty-trash --dry-run       永久删除回收站里的重复副本（--all：全部）；确认后加 --yes
 
 配合 Claude Code：在这个目录打开终端运行 claude，CLAUDE.md 和 AGENTS.md 会告诉它怎么用 KairoPhoto。
 想在手机上遥控：claude remote-control（见 https://aisnote.github.io/kairophoto-app/）。

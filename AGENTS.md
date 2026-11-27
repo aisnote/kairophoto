@@ -5,8 +5,10 @@ every command then prints exactly one JSON document on stdout (progress goes to 
 or 2 (wrong usage). Errors: `{"ok": false, "error": {"code", "message", "hint"}}`.
 
 Files are never modified. Only `trash` moves files (to the trash folder the user set, keeping their path below the
-scanned folder) and `restore` moves them back. Always run `trash` with `--dry-run` first and show the user what would
-move; never pass `--yes` to `trash --suggested` without the user's go-ahead.
+scanned folder) and `restore` moves them back; `empty-trash` deletes what is in the trash for good. Always run `trash`
+and `empty-trash` with `--dry-run` first and show the user what would happen; never pass `--yes` to `trash --suggested`,
+`trash --copies` or `empty-trash` without the user's go-ahead. `empty-trash --all` deletes files that have no copy
+anywhere else: say so plainly before asking.
 
 ## Commands
 
@@ -18,7 +20,9 @@ move; never pass `--yes` to `trash --suggested` without the user's go-ahead.
 | `dupes [--kind exact\|similar]` | `{groups, bytes_to_free, list[{group, kind, count, best, files[ids]}]}` |
 | `explain <id>` | the file, plus `why[]`: each flag with the measured value and the threshold |
 | `trash <id>... \| --suggested [--dry-run] [--yes]` | `{results[{id, ok, path, to, error}], dry_run}` |
+| `trash --copies [--dry-run] [--yes]` | dry run `{groups, files, bytes}`; else `{groups, checked, moved, moved_bytes, skipped[{id, path, error}]}`: every extra exact copy (of each set of identical files one stays), each compared byte for byte with the one kept and moved only if identical and another file on disk |
 | `restore <id>... [--dry-run]` | `{results[{id, ok, path, from, error}], dry_run}` |
+| `empty-trash [--all] [--dry-run] [--yes]` | dry run `{files, bytes, copies, copies_bytes}`; else `{checked, deleted, deleted_bytes, skipped[]}`: deletes for good the files in the trash of which an identical file is still kept (checked byte for byte again); `--all`: every file in the trash |
 | `config trash <folder>` / `config show` | `{trash_dir}` / `{catalogue, trash_dir}` |
 | `doctor` | `{ok, checks[{check, ok, detail}]}` |
 | `search <text> [--limit N] [filters]` | `{text, searched, files[... score]}`: pictures by what they show (Chinese or English), best first |

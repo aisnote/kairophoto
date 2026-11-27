@@ -380,8 +380,70 @@ int cmd_explain(int argc, char** argv) {
     return 0;
 }
 
+// the extra exact copies, each checked on disk against the one kept, then moved (see Library::trash_copies)
+int cmd_trash_copies(Args& a) {
+    Library lib = open_library(a);
+    const bool dry = a.has("dry-run");
+    Value plan = lib.trash_copies(true, 0, 0);
+    if (dry) {
+        emit(plan, std::to_string(plan["files"].integer()) + " extra copies in " + std::to_string(plan["groups"].integer()) + " groups of exact copies, " +
+                       gb(plan["bytes"].integer()) + "\nwithout --dry-run (and with --yes) each is compared byte for byte with the copy kept, then moved to the trash\n");
+        return 0;
+    }
+    if (!a.has("yes")) throw Usage("--copies moves " + std::to_string(plan["files"].integer()) + " files: look first with --dry-run, then add --yes");
+    int64_t after = 0, checked = 0, moved = 0, moved_bytes = 0;
+    Value skipped = Value::array();
+    do {
+        Value r = lib.trash_copies(false, after, 5000);
+        checked += r["checked"].integer(); moved += r["moved"].integer(); moved_bytes += r["moved_bytes"].integer();
+        for (auto& x : r["skipped"].items()) if (skipped.size() < 200) skipped.push(x);
+        after = r["next"].integer();
+        if (!g_json) std::fprintf(stderr, "  checked %lld, moved %lld (%s)\r", (long long)checked, (long long)moved, gb(moved_bytes).c_str());
+    } while (after);
+    std::string t = "\n";
+    for (auto& x : skipped.items()) t += "  left: " + x["path"].str() + "  (" + x["error"].str() + ")\n";
+    t += std::to_string(moved) + " of " + std::to_string(checked) + " copies moved to the trash, " + gb(moved_bytes) + "\n";
+    emit(Value::object({{"groups", plan["groups"]}, {"checked", checked}, {"moved", moved}, {"moved_bytes", moved_bytes}, {"skipped", skipped}, {"dry_run", false}}), t);
+    return 0;
+}
+
+// deleting what is in the trash for good: the copies of files still kept, or with --all everything (Library::empty_trash)
+int cmd_empty_trash(int argc, char** argv) {
+    Args a = parse(argc, argv, {}, {"dry-run", "all", "yes"});
+    Library lib = open_library(a);
+    const bool all = a.has("all"), dry = a.has("dry-run");
+    Value plan = lib.empty_trash(all, true, 0, 0);
+    const int64_t n = all ? plan["files"].integer() : plan["copies"].integer();
+    if (dry) {
+        emit(plan, "in the trash: " + std::to_string(plan["files"].integer()) + " files, " + gb(plan["bytes"].integer()) + "; " +
+                       std::to_string(plan["copies"].integer()) + " of them (" + gb(plan["copies_bytes"].integer()) + ") copies of a file still kept\n" +
+                       (all ? "--all deletes all of them for good\n"
+                            : "without --dry-run (and with --yes) the copies are checked byte for byte against the kept file, then deleted for good; --all: every file\n"));
+        return 0;
+    }
+    if (!a.has("yes")) throw Usage("this deletes " + std::to_string(n) + " files for good: look first with --dry-run, then add --yes");
+    int64_t after = 0, checked = 0, deleted = 0, deleted_bytes = 0;
+    Value skipped = Value::array();
+    do {
+        Value r = lib.empty_trash(all, false, after, 5000);
+        checked += r["checked"].integer(); deleted += r["deleted"].integer(); deleted_bytes += r["deleted_bytes"].integer();
+        for (auto& x : r["skipped"].items()) if (skipped.size() < 200) skipped.push(x);
+        after = r["next"].integer();
+        if (!g_json) std::fprintf(stderr, "  checked %lld, deleted %lld (%s)\r", (long long)checked, (long long)deleted, gb(deleted_bytes).c_str());
+    } while (after);
+    std::string t = "\n";
+    for (auto& x : skipped.items()) t += "  kept: " + x["path"].str() + "  (" + x["error"].str() + ")\n";
+    t += std::to_string(deleted) + " files deleted for good, " + gb(deleted_bytes) + "\n";
+    emit(Value::object({{"all", all}, {"checked", checked}, {"deleted", deleted}, {"deleted_bytes", deleted_bytes}, {"skipped", skipped}, {"dry_run", false}}), t);
+    return 0;
+}
+
 int cmd_trash(int argc, char** argv, bool to_trash) {
-    Args a = parse(argc, argv, {}, {"dry-run", "suggested", "yes"});
+    Args a = parse(argc, argv, {}, {"dry-run", "suggested", "yes", "copies"});
+    if (a.has("copies")) {
+        if (!to_trash) throw Usage("--copies is for trash");
+        return cmd_trash_copies(a);
+    }
     Library lib = open_library(a);
     std::vector<int64_t> ids = ids_from(a.pos, 0);
     if (a.has("suggested")) {
@@ -505,8 +567,11 @@ const Command kCommands[] = {
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
-    {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested [--dry-run] [--yes] [--json]"},
+    {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested | --copies [--dry-run] [--yes] [--json]\n"
+              "  --copies: every extra exact copy, each compared byte for byte with the copy kept before it moves"},
     {"restore", "move files back from the trash folder", "kairophoto restore <id>... [--dry-run] [--json]"},
+    {"empty-trash", "delete what is in the trash for good: copies of files still kept (each checked), or --all",
+     "kairophoto empty-trash [--all] [--dry-run] [--yes] [--json]"},
     {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA|default | config show [--json]"},
     {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0]"},
     {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
@@ -514,8 +579,9 @@ const Command kCommands[] = {
 
 int help() {
     std::printf("kairophoto - scan photo and video folders, find duplicates, screenshots, selfies and poor pictures, browse them on a web page.\n"
-                "The files are never changed; only `trash` (or the page) moves files, to the trash folder, and `restore` moves them back.\n\nCommands:\n");
-    for (auto& c : kCommands) std::printf("  %-8s %s\n", c.name, c.summary);
+                "The files are never changed; only `trash` (or the page) moves files, to the trash folder, and `restore` moves them back;\n"
+                "`empty-trash` deletes what is in the trash for good.\n\nCommands:\n");
+    for (auto& c : kCommands) std::printf("  %-11s %s\n", c.name, c.summary);
     std::printf("\nEvery command takes --json (one JSON document on stdout) and --data <folder> (the catalogue; default %s).\n"
                 "Exit codes: 0 done, 1 failed, 2 wrong usage. `kairophoto <command> --help` shows its options.\n", platform::data_dir().c_str());
     return 0;
@@ -552,6 +618,7 @@ int main(int argc, char** argv) {
         if (n == "people") return cmd_people(argc, argv);
         if (n == "trash") return cmd_trash(argc, argv, true);
         if (n == "restore") return cmd_trash(argc, argv, false);
+        if (n == "empty-trash") return cmd_empty_trash(argc, argv);
         if (n == "config") return cmd_config(argc, argv);
         if (n == "serve") return cmd_serve(argc, argv);
         if (n == "doctor") return cmd_doctor(argc, argv);

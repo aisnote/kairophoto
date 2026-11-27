@@ -217,6 +217,20 @@ int serve(Library& lib, const ServeOptions& opt) {
     };
     svr.Post("/api/trash", change(true));
     svr.Post("/api/restore", change(false));
+    // one click for the extra exact copies, and emptying the trash: each call works for about 3 s (each file is checked on
+    // disk first) and says where to go on ("next"); the page calls again until next is 0. {dry_run, after[, all]}
+    svr.Post("/api/trash-copies", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const Value b = Value::parse(req.body);
+            send_json(res, lib.trash_copies(b["dry_run"].boolean(), b["after"].integer(), 3000));
+        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    svr.Post("/api/empty-trash", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const Value b = Value::parse(req.body);
+            send_json(res, lib.empty_trash(b["all"].boolean(), b["dry_run"].boolean(), b["after"].integer(), 3000));
+        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
 
     // the tiny pictures still missing, made in the background (some minutes for 100 000 files, once)
     std::atomic<bool> stop_tinies{false};

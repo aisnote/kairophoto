@@ -68,6 +68,8 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "face_version", "INTEGER");
     add_column("files", "tiny", "BLOB");                    // tiny(): a 32-pixel picture made from the thumbnail
     db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
+    add_column("trash_log", "copy_of", "INTEGER");          // trash_copies(): the file kept, of which this was a copy
+    add_column("trash_log", "deleted_ms", "INTEGER");       // empty_trash(): deleted for good
     if (setting("schema").empty()) set_setting("schema", "1");
 }
 
@@ -633,7 +635,7 @@ static std::string trash_target(const std::string& trash_dir, const std::string&
     for (int n = 2;; n++) { std::string t = stem + " (" + std::to_string(n) + ")" + ext; if (!platform::exists(t)) return t; }
 }
 
-Value Library::trash(const std::vector<int64_t>& ids, bool dry_run) {
+Value Library::trash(const std::vector<int64_t>& ids, bool dry_run, bool regroup_after) {
     const std::string dir = setting("trash_dir");
     if (dir.empty()) throw std::runtime_error("no trash folder is set: run `kairophoto config trash <folder>` first");
     Value out = Value::array();
@@ -661,7 +663,7 @@ Value Library::trash(const std::vector<int64_t>& ids, bool dry_run) {
         r.set("ok", true);
         out.push(r);
     }
-    if (!dry_run) regroup();
+    if (!dry_run && regroup_after) regroup();
     return out;
 }
 

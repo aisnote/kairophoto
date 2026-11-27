@@ -168,8 +168,24 @@ class Library {
     json::Value stats();
 
     // Moves files to the trash folder (keeping their path below their root), or back. Each result: {id, ok, path, error}.
-    json::Value trash(const std::vector<int64_t>& ids, bool dry_run);
+    // regroup_after: false when the caller regroups once at the end (trash_copies)
+    json::Value trash(const std::vector<int64_t>& ids, bool dry_run, bool regroup_after = true);
     json::Value restore(const std::vector<int64_t>& ids, bool dry_run);
+
+    // Every extra exact copy to the trash at once (cleanup.cpp). Of each set of files with the same content (also inside
+    // a group of near duplicates) one stays; any other copy moves only once it is shown to be truly redundant, then and
+    // there: the kept one is on disk, outside the trash folder, is another file on disk (not the same one through another
+    // path or a hard link) and has the very same bytes (both read through and compared). Anything in doubt stays.
+    // Sets after the id `after` (a set's first id), in order, until budget_ms has passed (the page calls again with `next`).
+    // dry_run: what there is to move, from the catalogue alone (nothing read, nothing moved).
+    // {groups, files, bytes, checked, moved, moved_bytes, skipped[{id, path, error}], next (0: no group left)}
+    json::Value trash_copies(bool dry_run, int64_t after, int64_t budget_ms);
+    // Deletes files in the trash for good (cleanup.cpp): only those the catalogue moved there, while they are still inside
+    // the trash folder. all=false: only redundant copies, those of which an identical file is still kept outside the
+    // trash (in the catalogue, on disk, another file, the same bytes: checked again before each deletion).
+    // dry_run: counts from the catalogue ("copies": with a twin of the same content hash). Files after the id `after`.
+    // {files, bytes, copies, copies_bytes, checked, deleted, deleted_bytes, skipped[{id, path, error}], next}
+    json::Value empty_trash(bool all, bool dry_run, int64_t after, int64_t budget_ms);
 
     std::mutex& lock() { return mu_; }                      // one writer at a time inside this process
   private:
