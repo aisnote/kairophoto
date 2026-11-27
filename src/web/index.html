@@ -237,7 +237,7 @@ function tile(f, i, groupBest) {
 
 async function reload() {
   items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; window.scrollTo(0, 0);
-  gen++; pages = new Map(); fsOne = new Map(); flat = !(view.events || view.persons || view.places || view.groups);
+  gen++; pages = new Map(); fsOne = new Map(); $("fslabel").textContent = ""; flat = !(view.events || view.persons || view.places || view.groups);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
   if (view.person) await personCrumb();
@@ -279,31 +279,65 @@ async function startFlat() {
   total = searching() ? first.files.length : first.total;
   items.length = total;
   $("content").innerHTML = `<div class="vgrid"></div>`;
+  tiles = new Map();
   layoutGrid();
   renderGrid(true);
   done = true;
   $("more").textContent = searching() ? `与“${esc($("q").value.trim())}”最相近的 ${total} 个（共比较 ${first.searched} 张）` :
     (total ? `共 ${total} 个，${gb(flatBytes)}` : "这里是空的");
 }
-let shown = "";
+// The tiles on screen (and a few rows around), by index: kept as they are while they stay in range, so that scrolling only
+// adds the rows coming in and removes those going out (rebuilding them all reloaded every picture: it flickered). While
+// the thumb is dragged the new tiles get no picture yet; it comes when the thumb is let go.
+let tiles = new Map(), tilesCols = 0;
+function placeTile(el, i) {
+  const x = (i % grid.cols) * (grid.size + grid.gap), y = Math.floor(i / grid.cols) * grid.row;
+  el.style.cssText = `left:${x}px;top:${y}px;width:${grid.size}px;height:${grid.size}px`;
+}
+function makeTile(i) {
+  const f = items[i];
+  let el;
+  if (f) {
+    const t = document.createElement("template");
+    t.innerHTML = tile(f, i);
+    el = t.content.firstElementChild;
+    if (fsDragging) { const img = el.querySelector("img"); img.dataset.src = img.getAttribute("src"); img.removeAttribute("src"); }
+  } else {
+    el = document.createElement("div");
+    el.className = "tile ph";
+    if (!fsDragging) loadPage(Math.floor(i / PAGE));
+  }
+  placeTile(el, i);
+  return el;
+}
 function renderGrid(force) {
   const vg = $("content").querySelector(".vgrid");
   if (!vg || !flat) return;
+  if (tilesCols !== grid.cols || !vg.contains(tiles.values().next().value || vg)) {   // a new grid, or other columns
+    tiles.forEach(el => el.remove());
+    tiles = new Map();
+    tilesCols = grid.cols;
+  }
   const top = vg.getBoundingClientRect().top + scrollY;
   const r0 = Math.max(0, Math.floor((scrollY - top) / grid.row) - 4);
   const r1 = Math.min(Math.ceil(total / grid.cols), Math.ceil((scrollY + innerHeight - top) / grid.row) + 4);
-  const key = r0 + ":" + r1 + ":" + grid.cols;
-  if (!force && key === shown) return;
-  shown = key;
-  let html = "";
-  for (let i = r0 * grid.cols; i < Math.min(total, r1 * grid.cols); i++) {
-    const x = (i % grid.cols) * (grid.size + grid.gap), y = Math.floor(i / grid.cols) * grid.row;
-    const style = `left:${x}px;top:${y}px;width:${grid.size}px;height:${grid.size}px`;
-    const f = items[i];
-    if (f) html += tile(f, i).replace('<div class="', `<div style="${style}" class="`);
-    else { html += `<div class="tile ph" style="${style}"></div>`; if (!fsDragging) loadPage(Math.floor(i / PAGE)); }
+  const a = r0 * grid.cols, b = Math.min(total, r1 * grid.cols);
+  for (const [i, el] of tiles) if (i < a || i >= b) { el.remove(); tiles.delete(i); }
+  const frag = document.createDocumentFragment();
+  for (let i = a; i < b; i++) {
+    let el = tiles.get(i);
+    if (el && el.classList.contains("ph") && items[i]) { el.remove(); el = null; }   // its page came
+    if (el) {
+      if (!fsDragging && el.classList.contains("ph")) loadPage(Math.floor(i / PAGE));   // made while dragging: its page now
+      // a picture held back while dragging
+      if (!fsDragging) { const img = el.querySelector("img[data-src]"); if (img) { img.src = img.dataset.src; delete img.dataset.src; } }
+      continue;
+    }
+    el = makeTile(i);
+    tiles.set(i, el);
+    frag.appendChild(el);
   }
-  vg.innerHTML = html;
+  if (frag.childNodes.length) vg.appendChild(frag);
 }
 let rendering = false;
 function onScrollFlat() {
@@ -311,7 +345,10 @@ function onScrollFlat() {
   rendering = true;
   requestAnimationFrame(() => { rendering = false; renderGrid(false); });
 }
-window.addEventListener("resize", () => { if (flat) { layoutGrid(); renderGrid(true); } fsUpdate(); });
+window.addEventListener("resize", () => {
+  if (flat) { layoutGrid(); tiles.forEach((el, i) => placeTile(el, i)); renderGrid(true); }
+  fsUpdate();
+});
 
 // ------------------------------------------------------------------------------------------------ the fast-scroll thumb
 const fs = $("fs"), fsl = $("fslabel");
@@ -335,7 +372,7 @@ function fsLabel() {
   const i = Math.min(total - 1, Math.max(0, Math.floor((scrollY + innerHeight / 3 - top) / grid.row) * grid.cols));
   const f = items[i] || fsOne.get(i);
   const sort = view.f.sort || $("sort").value;
-  let text = "…";
+  let text = fsl.textContent || "…";
   if (f) text = sort === "size" ? gb(f.size) : sort === "path" ? (f.rel || f.path).split(/[\\/]/).slice(0, -1).join("\\") || "\\" : monthText(f.taken);
   else if (!searching()) {
     // not loaded: that one file alone, at most every 100 ms (the pages it passes over are not fetched while dragging)
