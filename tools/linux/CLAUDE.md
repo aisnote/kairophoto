@@ -14,6 +14,10 @@ command and the JSON it returns.
 - Files are never changed. Only `trash` moves files (to the trash folder) and `restore` moves them back. Before any
   `trash`: run it with `--dry-run`, show what would move and why, and wait for the person to agree. Never pass `--yes`
   to `trash --suggested` without their go-ahead.
+- Extra exact copies in one go: `trash --copies --dry-run`, show the count and space, then with their agreement
+  `trash --copies --yes` (each file is compared byte for byte with the copy kept; anything in doubt stays).
+- `empty-trash` deletes for good and cannot be undone: `--dry-run` first, then `--yes` only when they agree. Without
+  `--all` it deletes only copies of files still kept; `--all` also deletes files that exist nowhere else: say so.
 - `serve` runs the web page (it keeps running): give them the address it prints that starts with their network's
   address (192.168…), which they can open on their phone.
 - A library kept by another program (Lomorage: `Photos/master` and `Photos/preview`) is understood: its thumbnails are

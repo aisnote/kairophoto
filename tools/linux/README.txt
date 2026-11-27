@@ -24,6 +24,8 @@ NVIDIA graphics (optional, about 15x faster AI): ./get-cuda.sh downloads the CUD
 GPU it uses the CPU. ./kairophoto doctor says which.
 
 The catalogue lives in ~/.local/share/KairoPhoto (or $XDG_DATA_HOME/KairoPhoto; --data to choose another).
+  ./kairophoto trash --copies --dry-run    every extra exact copy (each checked byte for byte first); then --yes to move them
+  ./kairophoto empty-trash --dry-run       delete for good the copies in the trash (--all: everything); then --yes
   ./kairophoto people / events / places / dupes / search "sunset at the beach"
 
 With Claude Code: open a terminal in this folder and run claude; CLAUDE.md and AGENTS.md tell it how to use KairoPhoto.
@@ -51,6 +53,8 @@ NVIDIA 显卡（可选，AI 快约 15 倍）：./get-cuda.sh 下载 CUDA 附加�
 CUDA 13 的 NVIDIA 驱动，580 或更新）。之后 AI 自动用显卡；显卡用不了时自动用 CPU。./kairophoto doctor 会说明用的是哪个。
 
 目录库在 ~/.local/share/KairoPhoto（或 $XDG_DATA_HOME/KairoPhoto；可用 --data 指定）。
+  ./kairophoto trash --copies --dry-run    所有多余的完全相同副本（移动前逐字节核对）；确认后加 --yes 移到回收站
+  ./kairophoto empty-trash --dry-run       永久删除回收站里的重复副本（--all：全部）；确认后加 --yes
   ./kairophoto people / events / places / dupes / search "海边的日落"
 
 配合 Claude Code：在这个目录打开终端运行 claude，CLAUDE.md 和 AGENTS.md 会告诉它怎么用 KairoPhoto。
