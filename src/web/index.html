@@ -92,8 +92,7 @@ main { padding:12px 16px 60px; }
 #fslabel { position:fixed; right:40px; z-index:6; background:var(--acc); color:#fff; padding:4px 10px; border-radius:12px; font-size:14px;
            display:none; pointer-events:none; white-space:nowrap; }
 #fslabel.show { display:block; }
-header { transition:transform .2s; }
-header.away { transform:translateY(-100%); }
+
 /* phones: the details panel opens over the picture on demand; a bar at the bottom holds the actions */
 @media (max-width: 760px) {
   #view { background:#000; }
@@ -380,16 +379,7 @@ const fsEnd = () => {
 fs.addEventListener("pointerup", fsEnd);
 fs.addEventListener("pointercancel", fsEnd);
 
-// ------------------------------------------------------------------------------------------------ phones: the header out of the way
-let lastY = 0;
-const phone = matchMedia("(max-width: 760px)");
-function onScrollHeader() {
-  const h = document.querySelector("header"), y = scrollY;
-  if (!phone.matches || sel.size || y < 80) h.classList.remove("away");
-  else if (y > lastY + 6 || fsDragging) h.classList.add("away");
-  else if (y < lastY - 6) h.classList.remove("away");
-  lastY = y;
-}
+
 async function more() {
   if (loading || done || flat) return;
   loading = true; $("more").textContent = "加载中…";
@@ -486,7 +476,6 @@ let qt; $("q").oninput = () => { clearTimeout(qt); qt = setTimeout(reload, 300);
 window.addEventListener("scroll", () => {
   if (flat) onScrollFlat();
   else if (innerHeight + scrollY > document.body.offsetHeight - 1200) more();
-  onScrollHeader();
   fsUpdate();
   if (fs.classList.contains("on")) fsShow();
 }, { passive:true });
