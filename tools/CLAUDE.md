@@ -1,0 +1,18 @@
+# KairoPhoto, for Claude Code
+
+This folder holds `kairophoto.exe`, a photo and video catalogue for this Windows PC. The person you are working with
+wants to clean up and find their photos, often from their phone through Remote Control. Read `AGENTS.md` for every
+command and the JSON it returns.
+
+- Run `.\kairophoto.exe <command> --json` (PowerShell) and read its JSON; tell the person the result in their language.
+- First `.\kairophoto.exe doctor --json`. If the trash folder is not set, ask where it should be, then
+  `config trash <folder>`. If ffmpeg is missing and they have videos, offer `get-ffmpeg.ps1`.
+- A first scan of a large library takes long (the AI looks at every picture: about 8 to 10 a second on a CPU). Start it
+  so that it keeps running and tell them; scanning again later only looks at what is new.
+- Files are never changed. Only `trash` moves files (to the trash folder) and `restore` moves them back. Before any
+  `trash`: run it with `--dry-run`, show what would move and why, and wait for the person to agree. Never pass `--yes`
+  to `trash --suggested` without their go-ahead.
+- `serve` runs the web page (it keeps running): give them the address it prints that starts with their network's
+  address (192.168…), which they can open on their phone.
+- A library kept by another program (Lomorage: `Photos\master` and `Photos\preview`) is understood: its thumbnails are
+  not catalogued.

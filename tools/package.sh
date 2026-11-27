@@ -88,25 +88,10 @@ The license texts are in licenses\.
 ----------------------------------------------------------------------------------------------------- build_libheif.sh
 $(cat "$ROOT/tools/build_libheif.sh")
 EOF
-cat > "$OUT/README.txt" <<'EOF'
-KairoPhoto - 照片和视频的目录库：找出重复照片、截图、自拍、模糊照片，按人物、风景、文档、美食分类，按画面内容搜索，
-按人脸把照片归到每个人，按拍摄地点（离线）和事件整理，在内网网页上浏览、把不要的移到回收站目录（可以恢复）。
-原始文件不会被修改。
-
-开始：
-  1. 解压到任意目录（例如 C:\KairoPhoto），在这个目录打开终端。
-  2. 需要处理视频的话，运行一次：powershell -NoProfile -ExecutionPolicy Bypass -File get-ffmpeg.ps1
-  3. kairophoto config trash D:\PhotoTrash        设置回收站目录（删除功能需要）
-  4. kairophoto scan D:\Photos                     扫描（之后再扫只处理新增和改动的文件；Ctrl+C 可中断）
-  5. kairophoto serve                              启动网页，用打印出的地址在内网任意设备打开
-  6. kairophoto --help                             所有命令；每个命令都支持 --json
-
-目录库在 %LOCALAPPDATA%\KairoPhoto（可用 --data 指定）。kairophoto doctor 检查一切是否就绪。
-AI（人物、人脸、风景、搜索）用 CPU；有 Intel 显卡时可以 kairophoto config device GPU。
-  kairophoto people                 人物（同一个人的照片）；kairophoto people name <编号> <名字> 命名
-  kairophoto events                 事件（同一时间段、同一地点拍的）
-  kairophoto places                 拍摄地点
-EOF
+# the read-me (English and Chinese), and what Claude Code (and other coding agents) read when started in the folder
+cp "$ROOT/tools/README.txt" "$OUT/README.txt"
+cp "$ROOT/tools/CLAUDE.md" "$OUT/CLAUDE.md"
+cp "$ROOT/AGENTS.md" "$OUT/AGENTS.md"
 
 # the zip: forward slashes inside (Compress-Archive would write backslashes)
 mkdir -p "$ROOT/dist"

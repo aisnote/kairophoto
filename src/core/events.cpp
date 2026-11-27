@@ -156,6 +156,12 @@ Value Library::events(int limit, int offset, int min_count) {
     c.bind(1, int64_t(min_count));
     c.step();
     Value out = Value::object({{"events", c.i64(0)}});
+    // each place's English name, for the page in English
+    std::map<std::string, std::string> english;
+    {
+        auto e = db_->prepare("SELECT place, MAX(place_en) FROM files WHERE place<>'' AND place_en IS NOT NULL GROUP BY place");
+        while (e.step()) english[e.text(0)] = e.text(1);
+    }
     auto s = db_->prepare("SELECT id,start,end,count,photos,videos,place,places,cover FROM events WHERE count>=? ORDER BY start DESC LIMIT ? OFFSET ?");
     s.bind(1, int64_t(min_count)); s.bind(2, int64_t(limit)); s.bind(3, int64_t(offset));
     Value list = Value::array();
@@ -163,7 +169,15 @@ Value Library::events(int limit, int offset, int min_count) {
         Value e = Value::object({{"event", s.i64(0)}, {"start", s.text(1)}, {"end", s.text(2)}, {"count", s.i64(3)}, {"photos", s.i64(4)},
                                  {"videos", s.i64(5)}, {"cover", s.i64(8)}});
         if (!s.null(6)) e.set("place", s.text(6));
-        try { Value p = Value::parse(s.text(7)); if (p.size()) e.set("places", p); } catch (...) {}
+        try {
+            Value p = Value::parse(s.text(7));
+            if (p.size()) {
+                e.set("places", p);
+                Value en = Value::array();
+                for (auto& x : p.items()) { auto it = english.find(x.str()); en.push(it != english.end() ? it->second : x.str()); }
+                e.set("places_en", en);
+            }
+        } catch (...) {}
         list.push(e);
     }
     out.set("list", list);
