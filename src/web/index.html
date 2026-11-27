@@ -29,8 +29,11 @@ h1 { font-size:17px; margin:0 12px 0 0; }
 .chip.on b { color:#dfe9ff; }
 select, input[type=search] { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font:inherit; }
 input[type=search] { width:220px; }
-#bar { display:none; margin-top:8px; padding:6px 10px; background:#22324f; border-radius:8px; }
+/* the selection's actions: over the bottom of the files, so that nothing moves when a first file is selected */
+#bar { display:none; position:fixed; left:8px; right:8px; bottom:calc(8px + env(safe-area-inset-bottom)); z-index:7; padding:8px 10px;
+       background:rgba(34,50,79,.96); border:1px solid #3a5a8f; border-radius:12px; box-shadow:0 4px 18px rgba(0,0,0,.45); }
 #bar.show { display:flex; }
+body.selecting main { padding-bottom:110px; }
 button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 12px; cursor:pointer; font:inherit; }
 button.danger { background:var(--warn); border-color:var(--warn); color:#fff; }
 button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
@@ -43,10 +46,13 @@ main { padding:12px 16px 60px; }
 .tile.sel { border-color:var(--acc); }
 .tile.suggest { border-color:rgba(255,107,91,.7); }
 .tile.sel.suggest { border-color:var(--acc); }
-.tile .check { position:absolute; top:6px; left:6px; width:22px; height:22px; border-radius:50%; border:2px solid #fff; background:rgba(0,0,0,.35); opacity:0; }
-.tile:hover .check, .tile.sel .check, body.selecting .tile .check { opacity:1; }
-.tile.sel .check { background:var(--acc); border-color:var(--acc); }
-.tile.sel .check::after { content:"✓"; color:#fff; font-size:13px; position:absolute; left:4px; top:0; }
+/* the round check: what it takes is a 48 px square in the tile's corner (a finger's size), the circle drawn in it */
+.tile .check { position:absolute; top:0; left:0; width:48px; height:48px; z-index:2; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.tile .check::before { content:""; position:absolute; top:6px; left:6px; width:22px; height:22px; border-radius:50%; border:2px solid #fff;
+                       background:rgba(0,0,0,.35); opacity:0; box-sizing:border-box; }
+.tile:hover .check::before, .tile.sel .check::before, body.selecting .tile .check::before { opacity:1; }
+.tile.sel .check::before { background:var(--acc); border-color:var(--acc); }
+.tile.sel .check::after { content:"✓"; color:#fff; font-size:13px; position:absolute; left:12px; top:7px; line-height:1; }
 .badges { position:absolute; bottom:5px; left:5px; right:5px; display:flex; gap:4px; flex-wrap:wrap; }
 .badge { background:rgba(0,0,0,.62); color:#fff; font-size:11px; padding:1px 6px; border-radius:8px; }
 .badge.keep { background:var(--ok); }
@@ -135,8 +141,9 @@ main { padding:12px 16px 60px; }
   .nav { width:36px; height:52px; font-size:22px; }
   #next, #close { right:8px; }
   input[type=search] { width:140px; }
-  .tile .check { opacity:.6; width:28px; height:28px; }
-  .tile .check::after { left:6px !important; top:2px !important; }
+  .tile .check::before { opacity:.6; width:28px; height:28px; }
+  .tile.sel .check::before { opacity:1; }
+  .tile.sel .check::after { left:15px; top:12px; font-size:15px; }
 }
 </style>
 </head>
@@ -642,7 +649,7 @@ $("content").addEventListener("click", e => {
   if (del) { doTrash(del.dataset.del.split(",").map(Number)); return; }
   const t = e.target.closest(".tile"); if (!t) return;
   const i = +t.dataset.i, id = +t.dataset.id;
-  if (e.target.classList.contains("check") || sel.size || e.ctrlKey || e.metaKey || e.shiftKey) {
+  if (e.target.closest(".check") || sel.size || e.ctrlKey || e.metaKey || e.shiftKey) {
     if (e.shiftKey && lastClick >= 0) { const [a, b] = [Math.min(lastClick, i), Math.max(lastClick, i)]; for (let k = a; k <= b; k++) if (items[k]) sel.add(items[k].id); }
     else if (sel.has(id)) sel.delete(id); else sel.add(id);
     lastClick = i; refreshSel(); return;
@@ -764,7 +771,7 @@ async function open(i) {
   $("view").classList.add("show");
   $("stage").innerHTML = f.kind === "video"
     ? `<video src="/original/${f.id}" poster="/preview/${f.id}.webp" controls autoplay playsinline></video>`
-    : `<img src="/thumb/${f.id}.webp"><img src="/preview/${f.id}.webp" style="display:none" onload="this.previousElementSibling.remove();this.style.display=''">`;
+    : `<img src="/thumb/${f.id}.webp"><img src="/preview/${f.id}.webp" style="display:none" onload="const t=this.previousElementSibling;if(t)t.remove();this.style.display=''">`;
   const d = await api(`/api/file/${f.id}`).catch(() => f);
   const rows = [["路径", `<span class="path">${esc(d.path)}</span>`], ["时间", esc(d.taken)], ["尺寸", `${d.width} × ${d.height}`], ["大小", gb(d.size)]];
   if (d.duration) rows.push(["时长", d.duration.toFixed(1) + " 秒"]);
