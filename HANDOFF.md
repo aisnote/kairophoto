@@ -51,7 +51,7 @@ On CUDA the end-to-end pass is now bound by the CPU side (thumb decode, CLIP pre
 - NVIDIA on Windows: the ONNX Runtime backend (src/ai/net_onnxruntime.cpp) is built and measured on Linux only; Windows
   needs ORT's win-x64 GPU package and CUDA 13 + cuDNN 9 DLLs beside the program (large: ~1 GB). TensorRT (FP16/INT8
   engines) could add more on the GPU, but the CPU side is the limit now.
-- Real phone screenshots of Remote Control for the page; faces in videos; event cards' places come from files.place
+- Real phone screenshots of Remote Control for the page; event cards' places come from files.place
   (zh) with places_en added by the server.
 
 ## kairocopy (v0.1.1, public, MIT)

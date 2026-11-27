@@ -1,5 +1,6 @@
 // ai_pass.cpp — faces, zero-shot labels and CLIP embeddings for every catalogued file, from its thumbnail.
 #include "core/ai_pass.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <thread>
 #include <webp/decode.h>
 #include "ai/net.hpp"
+#include "core/analyze.hpp"
 #include "ai/vision.hpp"
 #include "platform/platform.hpp"
 
@@ -94,6 +96,7 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
     rep.face_photos = int64_t(todo.size());
     if (todo.empty()) { rep.persons = lib.cluster_faces(); rep.face_seconds = since(t0); return; }
     const int threads = opt.threads > 0 ? opt.threads : int(std::max(1u, std::thread::hardware_concurrency()));
+    const Tools tools = find_tools();                               // videos: their frames through ffmpeg
     std::mutex mu;
     std::vector<FaceSave> done;
     std::atomic<size_t> next{0};
@@ -106,22 +109,50 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
             const FaceTodo& t = todo[k];
             FaceSave fs{t.id, {}};
             try {
-                std::string bytes, err;
-                Decoded d;
-                if (is_photo_ext(t.ext) && platform::read_file(t.path, bytes, err) && decode_small(t.ext, bytes, 1600, d, err)) {
-                    const auto boxes = eng.faces->boxes(d.img, 0.7f);
+                struct Found { ai::FaceBox b; std::vector<float> e; Image face; };
+                std::vector<Found> found_here;
+                auto look = [&](const Image& img) {
+                    const auto boxes = eng.faces->boxes(img, 0.7f);
                     for (size_t i = 0; i < boxes.size() && i < 50; i++) {
-                        const auto& b = boxes[i];
-                        std::vector<float> e;
-                        Image face;
-                        if (!eng.embedder->embed(d.img, b, e, &face)) continue;
-                        FaceRow r{b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, b.conf, pack(e), t.thumb + "_" + std::to_string(i)};
-                        const std::string path = lib.face_path(r.crop), webp = encode_webp(face, 80.f);
-                        platform::make_dirs(path.substr(0, path.find_last_of(platform::separator())));
-                        std::string werr;
-                        platform::write_file_atomic(path, webp.data(), webp.size(), werr);
-                        fs.faces.push_back(std::move(r));
+                        Found f{boxes[i], {}, {}};
+                        if (eng.embedder->embed(img, f.b, f.e, &f.face)) found_here.push_back(std::move(f));
                     }
+                };
+                std::string bytes, err;
+                if (t.kind == "video") {
+                    // three frames (a tenth, the middle, nine tenths in); a person seen in several is kept once, at
+                    // their largest
+                    if (!tools.ffmpeg.empty())
+                        for (double at : t.duration > 3 ? std::vector<double>{0.1 * t.duration, 0.5 * t.duration, 0.9 * t.duration} : std::vector<double>{1.0}) {
+                            Image frame;
+                            if (video_frame(t.path, at, 1600, tools, frame, err)) look(frame);
+                        }
+                    std::stable_sort(found_here.begin(), found_here.end(), [](const Found& x, const Found& y) {
+                        return double(x.b.x1 - x.b.x0) * (x.b.y1 - x.b.y0) * x.b.conf > double(y.b.x1 - y.b.x0) * (y.b.y1 - y.b.y0) * y.b.conf;
+                    });
+                    std::vector<Found> kept;
+                    for (auto& f : found_here) {
+                        bool seen = false;
+                        for (auto& k : kept) {
+                            double d = 0;
+                            for (size_t j = 0; j < f.e.size(); j++) d += double(f.e[j]) * k.e[j];
+                            if (d >= kSamePerson) { seen = true; break; }
+                        }
+                        if (!seen) kept.push_back(std::move(f));
+                    }
+                    found_here = std::move(kept);
+                } else {
+                    Decoded d;
+                    if (is_photo_ext(t.ext) && platform::read_file(t.path, bytes, err) && decode_small(t.ext, bytes, 1600, d, err)) look(d.img);
+                }
+                for (size_t i = 0; i < found_here.size(); i++) {
+                    const Found& f = found_here[i];
+                    FaceRow r{f.b.x0, f.b.y0, f.b.x1 - f.b.x0, f.b.y1 - f.b.y0, f.b.conf, pack(f.e), t.thumb + "_" + std::to_string(i)};
+                    const std::string path = lib.face_path(r.crop), webp = encode_webp(f.face, 80.f);
+                    platform::make_dirs(path.substr(0, path.find_last_of(platform::separator())));
+                    std::string werr;
+                    platform::write_file_atomic(path, webp.data(), webp.size(), werr);
+                    fs.faces.push_back(std::move(r));
                 }
             } catch (const std::exception&) {}
             found += int64_t(fs.faces.size());

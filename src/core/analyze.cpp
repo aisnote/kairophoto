@@ -168,6 +168,10 @@ static bool poster(const std::string& path, double at, int long_side, const Tool
     return decode_png(out, img, error);
 }
 
+bool video_frame(const std::string& path, double at, int long_side, const Tools& tools, Image& img, std::string& error) {
+    return poster(path, at, long_side, tools, img, error);
+}
+
 static void analyze_video(FileInfo& f, Library& lib, const Tools& tools) {
     // a fingerprint, not the whole file: its size and 1 MB from its start, middle and end
     std::string all, part, err;

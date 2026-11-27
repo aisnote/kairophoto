@@ -2,6 +2,7 @@
 // exposure, what kind of picture it is, and its thumbnail (written to the catalogue's thumbnail folder).
 #pragma once
 #include <string>
+#include "core/image.hpp"
 #include "core/library.hpp"
 
 namespace kp {
@@ -20,6 +21,9 @@ void analyze(FileInfo& f, Library& lib, const Tools& tools);
 // The preview of a catalogued file, made on first request (photos decoded whole, videos through ffmpeg).
 bool make_preview(const std::string& path, const std::string& ext, const std::string& kind, const std::string& out_path, const Tools& tools,
                   std::string& error);
+
+// One frame of a video at `at` seconds, its long side at most long_side (ffmpeg).
+bool video_frame(const std::string& path, double at, int long_side, const Tools& tools, Image& img, std::string& error);
 
 // Thresholds of the flags (here so that `explain` can quote them)
 constexpr double kBlurryBelow = 450.0;         // sharpness under this: blurry (iPhone pictures: median 2700, blurred ones 300-400)

@@ -43,10 +43,12 @@ std::vector<FaceTodo> Library::face_todo() {
     gone.bind(1, int64_t(kPeople)).run();
     db_->exec("DELETE FROM faces WHERE file_id IN (SELECT id FROM files WHERE face_version IS NULL)");
     std::vector<FaceTodo> out;
-    auto s = db_->prepare("SELECT id, path, ext, thumb FROM files WHERE status='ok' AND kind='photo' AND faces>0 AND (flags & ?)<>0 AND ai_version=? "
-                          "AND (face_version IS NULL OR face_version<?) ORDER BY id");
+    // photos with a face found on their thumbnail; videos whose poster shows people (their faces are looked for in
+    // frames of their own)
+    auto s = db_->prepare("SELECT id, path, ext, thumb, kind, COALESCE(duration, 0) FROM files WHERE status='ok' AND (kind='photo' AND faces>0 OR kind='video') "
+                          "AND (flags & ?)<>0 AND ai_version=? AND (face_version IS NULL OR face_version<?) ORDER BY id");
     s.bind(1, int64_t(kPeople)); s.bind(2, int64_t(kAiVersion)); s.bind(3, int64_t(kFaceVersion));
-    while (s.step()) out.push_back(FaceTodo{s.i64(0), s.text(1), s.text(2), s.text(3)});
+    while (s.step()) out.push_back(FaceTodo{s.i64(0), s.text(1), s.text(2), s.text(3), s.text(4), s.f64(5)});
     return out;
 }
 
@@ -71,11 +73,6 @@ void Library::save_faces(const std::vector<FaceSave>& batch) {
 
 namespace {
 constexpr int kDim = 256;
-// Cosine similarity of a face with a person's mean face from which it is counted as that person's. Measured on 1042 LFW
-// photos (80 people with 6 to 12 photos, 300 with one; tools: scratch calibration): two faces of one person score 0.71
-// (median; 5% under 0.50), of two people 0.01 (99.9% under 0.34, none above 0.55). Clustered with these two
-// thresholds, pairs of faces put together are right 100.0% of the time and 98.3% of the pairs that belong together are.
-constexpr float kSamePerson = 0.50f;
 // two persons whose mean faces are this close are one
 constexpr float kMergePersons = 0.60f;
 

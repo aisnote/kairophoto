@@ -87,7 +87,7 @@ std::string ai_text(const AiReport& r) {
     std::string people;
     if (r.face_photos) {
         char p[160];
-        snprintf(p, sizeof p, "faces: %lld in %lld photos (%.1f s); %lld persons in two pictures or more\n", (long long)r.faces, (long long)r.face_photos,
+        snprintf(p, sizeof p, "faces: %lld in %lld photos and videos (%.1f s); %lld persons in two pictures or more\n", (long long)r.faces, (long long)r.face_photos,
                  r.face_seconds, (long long)r.persons);
         people = p;
     }
