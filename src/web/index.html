@@ -7,12 +7,22 @@
 <style>
 :root { --bg:#111317; --panel:#1a1d23; --line:#2a2f38; --text:#e6e8eb; --dim:#9aa3ad; --acc:#4c8dff; --warn:#ff6b5b; --ok:#3ecf8e; }
 * { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
-header { position:sticky; top:0; z-index:5; background:rgba(17,19,23,.96); border-bottom:1px solid var(--line); padding:10px 16px; }
+html, body { height:100%; }
+/* the header above, the files below in a scroller of their own: nothing slides under the header */
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+       display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
+header { flex:none; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); padding:8px 16px; }
+#scroller { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+header .top { flex-wrap:nowrap; }
+#current { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:60vw; cursor:default; }
+#ftoggle { white-space:nowrap; }
+#filters { padding-top:6px; }
+#filters.closed { display:none; }
+#filters .row + .row { margin-top:6px; }
 .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 h1 { font-size:17px; margin:0 12px 0 0; }
 #summary { color:var(--dim); font-size:13px; }
-.chips { margin-top:8px; }
+.chips { margin-top:2px; }
 .chip { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:14px; padding:3px 11px; cursor:pointer; font-size:13px; }
 .chip b { color:var(--dim); font-weight:normal; margin-left:4px; }
 .chip.on { background:var(--acc); border-color:var(--acc); }
@@ -80,7 +90,7 @@ main { padding:12px 16px 60px; }
 #vbar { display:none; }
 /* the flat lists: only the rows on screen exist; the grid is as tall as all of them */
 .vgrid { position:relative; }
-.vgrid .tile { position:absolute; aspect-ratio:auto; }
+.vgrid .tile { position:absolute; aspect-ratio:auto; contain:strict; }   /* sized: kept apart from the rest when painting */
 .tile.ph { background:#1b1e24; cursor:default; }
 /* the fast-scroll thumb (as in Google Photos): a half pill on the right edge, to drag anywhere; beside it, while scrolling, a
    frosted bubble with the month there */
@@ -132,15 +142,21 @@ main { padding:12px 16px 60px; }
 </head>
 <body>
 <header>
-  <div class="row">
-    <h1>KairoPhoto</h1><span id="summary"></span>
+  <div class="row top">
+    <h1>KairoPhoto</h1><span class="chip on" id="current"></span>
     <span style="flex:1"></span>
+    <button id="ftoggle">筛选 ▾</button>
+  </div>
+  <div id="filters">
+  <div class="row"><span id="summary"></span></div>
+  <div class="row">
     <select id="month"><option value="">全部时间</option></select>
     <select id="qmode" title="搜索方式"><option value="text">按画面</option><option value="path">按文件名</option></select>
     <input id="q" type="search" placeholder="描述画面，如：海边的日落">
     <select id="sort"><option value="taken">按时间</option><option value="size">按大小</option><option value="path">按路径</option></select>
   </div>
   <div class="row chips" id="chips"></div>
+  </div>
   <div class="row" id="crumb"></div>
   <div class="row" id="bar">
     <span id="selinfo"></span>
@@ -151,11 +167,11 @@ main { padding:12px 16px 60px; }
     <button id="trash" class="danger">移到回收站</button>
   </div>
 </header>
-<main>
+<div id="scroller"><main>
   <div id="notice"></div>
   <div id="content"></div>
   <div id="more"></div>
-</main>
+</main></div>
 <div id="view">
   <div id="stage"></div>
   <button class="nav" id="prev">‹</button><button class="nav" id="next">›</button><button id="close">✕</button>
@@ -200,6 +216,11 @@ let stats = null, view = VIEWS[0], items = [], total = 0, loading = false, done 
 // the flat lists (files by a filter, search results): virtual; pages of PAGE files fetched as they come into view
 let flat = false, pages = new Map(), gen = 0, grid = { cols:1, size:170, row:176, top:0 }, flatBytes = 0;
 const $ = id => document.getElementById(id);
+// the files scroll in #scroller, not the window
+const scroller = document.getElementById("scroller");
+const SY = () => scroller.scrollTop, VH = () => scroller.clientHeight;
+// an element's top within the scroller's content
+const topIn = el => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 const gb = b => b >= 1e9 ? (b/1e9).toFixed(2)+" GB" : (b/1e6).toFixed(1)+" MB";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function toast(t) { const e = $("toast"); e.textContent = t; e.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = "none", 3500); }
@@ -219,6 +240,12 @@ async function loadStats() {
     if (!n && !["all","photo","video","suggest","trashed"].includes(v.key)) return "";
     return `<span class="chip${v === view ? " on" : ""}" data-k="${v.key}">${v.label}<b>${n}${v.unit||""}</b></span>`;
   }).join("");
+  {
+    const v = VIEWS.find(x => x === view);
+    const n = !v ? null : v.key === "all" ? stats.all.count : v.key === "photo" ? stats.photos.count : v.key === "video" ? stats.videos.count : (v.stat ? v.stat(stats) || 0 : null);
+    const label = v ? v.label : (view.backLabel || "") + (view.crumb ? "：" + view.crumb : "");
+    $("current").innerHTML = esc(label) + (n !== null && n !== undefined ? `<b>${n}${v.unit || ""}</b>` : "");
+  }
   const m = $("month"), keep = m.value;
   m.innerHTML = `<option value="">全部时间</option>` + stats.months.map(x => `<option value="${x.month}">${x.month}（${x.count}）</option>`).join("");
   m.value = keep;
@@ -250,7 +277,7 @@ function tile(f, i, groupBest) {
 }
 
 async function reload() {
-  items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; window.scrollTo(0, 0);
+  items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; scroller.scrollTop = 0;
   gen++; pages = new Map(); fsOne = new Map(); tl = null; $("fslabel").textContent = ""; flat = !(view.events || view.persons || view.places || view.groups);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
@@ -359,9 +386,9 @@ function renderGrid(force) {
     tiles = new Map();
     tilesCols = grid.cols;
   }
-  const top = vg.getBoundingClientRect().top + scrollY;
-  const r0 = Math.max(0, Math.floor((scrollY - top) / grid.row) - 4);
-  const r1 = Math.min(Math.ceil(total / grid.cols), Math.ceil((scrollY + innerHeight - top) / grid.row) + 4);
+  const top = topIn(vg), y0 = SY();
+  const r0 = Math.max(0, Math.floor((y0 - top) / grid.row) - 4);
+  const r1 = Math.min(Math.ceil(total / grid.cols), Math.ceil((y0 + VH() - top) / grid.row) + 4);
   const a = r0 * grid.cols, b = Math.min(total, r1 * grid.cols);
   for (const [i, el] of tiles) if (i < a || i >= b) { el.remove(); tiles.delete(i); }
   const frag = document.createDocumentFragment();
@@ -384,11 +411,11 @@ function renderGrid(force) {
   }
   // the next screens in the way it goes, ahead
   if (!fsDragging) {
-    const ahead = Math.ceil(innerHeight / grid.row) * grid.cols * 2;
-    const next = scrollY >= lastRenderY ? Math.min(total - 1, b + ahead) : Math.max(0, a - ahead);
+    const ahead = Math.ceil(VH() / grid.row) * grid.cols * 2;
+    const next = SY() >= lastRenderY ? Math.min(total - 1, b + ahead) : Math.max(0, a - ahead);
     if (next >= 0 && !items[next]) loadPage(Math.floor(next / PAGE));
   }
-  lastRenderY = scrollY;
+  lastRenderY = SY();
 }
 let lastRenderY = 0;
 document.addEventListener("load", e => { if (e.target.tagName === "IMG" && e.target.closest(".vgrid")) e.target.classList.add("ld"); }, true);
@@ -407,22 +434,22 @@ window.addEventListener("resize", () => {
 const fs = $("fs"), fsl = $("fslabel");
 let fsTimer = 0, fsDragging = false, fsWant = -1, fsAsking = false, fsOne = new Map();
 function fsTrack() {
-  const h = document.querySelector("header").getBoundingClientRect();
-  const top = Math.max(8, h.bottom + 8);
-  return { top, height:innerHeight - top - 12 - fs.offsetHeight };
+  const r = scroller.getBoundingClientRect();
+  const top = r.top + 8;
+  return { top, height:r.bottom - top - 12 - fs.offsetHeight };
 }
 function fsUpdate() {
-  const max = document.documentElement.scrollHeight - innerHeight;
-  fs.classList.toggle("on", max > innerHeight * 2);
+  const max = scroller.scrollHeight - VH();
+  fs.classList.toggle("on", max > VH() * 2);
   if (!fs.classList.contains("on")) return;
-  const t = fsTrack(), frac = max > 0 ? scrollY / max : 0;
+  const t = fsTrack(), frac = max > 0 ? SY() / max : 0;
   fs.style.top = (t.top + frac * Math.max(0, t.height)) + "px";
 }
 function fsLabel() {
   if (!flat || !total) { fsl.classList.remove("show"); return; }
   const vg = $("content").querySelector(".vgrid");
-  const top = vg ? vg.getBoundingClientRect().top + scrollY : 0;
-  const i = Math.min(total - 1, Math.max(0, Math.floor((scrollY + innerHeight / 3 - top) / grid.row) * grid.cols));
+  const top = vg ? topIn(vg) : 0;
+  const i = Math.min(total - 1, Math.max(0, Math.floor((SY() + VH() / 3 - top) / grid.row) * grid.cols));
   const f = items[i] || fsOne.get(i);
   const sort = view.f.sort || $("sort").value;
   let text = fsl.textContent || "…";
@@ -456,13 +483,13 @@ function fsLabel() {
 function fsRange(top) {
   const r = $("fsrange"), sort = view.f.sort || $("sort").value;
   if (!flat || !total || !tl || (sort !== "taken" && sort !== "oldest")) { r.classList.remove("show"); return; }
-  const a = Math.min(total - 1, Math.max(0, Math.floor((scrollY - top) / grid.row) * grid.cols));
-  const b = Math.min(total - 1, Math.max(0, Math.floor((scrollY + innerHeight - top) / grid.row) * grid.cols + grid.cols - 1));
+  const a = Math.min(total - 1, Math.max(0, Math.floor((SY() - top) / grid.row) * grid.cols));
+  const b = Math.min(total - 1, Math.max(0, Math.floor((SY() + VH() - top) / grid.row) * grid.cols + grid.cols - 1));
   const day = i => items[i] ? (items[i].taken || "").slice(0, 10) : "";
   let x = day(a) || monthAt(a), y = day(b) || monthAt(b);
   if (x > y) [x, y] = [y, x];                      // older first
   r.textContent = dateRange(x, y);
-  const at = Math.max(0, document.querySelector("header").getBoundingClientRect().bottom) + 10;
+  const at = scroller.getBoundingClientRect().top + 10;
   r.style.top = at + "px";
   // while dragging the bubble beside the thumb says it already
   r.classList.toggle("show", !fsDragging);
@@ -515,9 +542,9 @@ fs.addEventListener("pointerdown", e => {
 });
 fs.addEventListener("pointermove", e => {
   if (!fsDragging) return;
-  const t = fsTrack(), max = document.documentElement.scrollHeight - innerHeight;
+  const t = fsTrack(), max = scroller.scrollHeight - VH();
   const frac = Math.min(1, Math.max(0, (e.clientY - +fs.dataset.grab - t.top) / Math.max(1, t.height)));
-  window.scrollTo(0, frac * max);
+  scroller.scrollTop = frac * max;
   fsUpdate();
   fsLabel();
   fsDragLoad();
@@ -528,8 +555,8 @@ function fsDragLoad() {
   if (now - fsLastLoad < 200) return;
   const vg = $("content").querySelector(".vgrid");
   if (!vg || !flat) return;
-  const top = vg.getBoundingClientRect().top + scrollY;
-  const i = Math.min(total - 1, Math.max(0, Math.floor((scrollY + innerHeight / 2 - top) / grid.row) * grid.cols));
+  const top = topIn(vg);
+  const i = Math.min(total - 1, Math.max(0, Math.floor((SY() + VH() / 2 - top) / grid.row) * grid.cols));
   if (items[i]) return;
   fsLastLoad = now;
   loadPage(Math.floor(i / PAGE));
@@ -622,7 +649,25 @@ $("content").addEventListener("click", e => {
   }
   open(i);
 });
-$("chips").addEventListener("click", e => { const c = e.target.closest(".chip"); if (!c) return; location.hash = "v=" + c.dataset.k; });
+$("chips").addEventListener("click", e => {
+  const c = e.target.closest(".chip"); if (!c) return;
+  location.hash = "v=" + c.dataset.k;
+  if (phone.matches) setFilters(false);      // chosen: out of the way
+});
+const phone = matchMedia("(max-width: 760px)");
+function setFilters(open) {
+  $("filters").classList.toggle("closed", !open);
+  $("ftoggle").textContent = open ? "收起 ▴" : "筛选 ▾";
+  try { localStorage.setItem("kp.filters", open ? "1" : "0"); } catch (e) {}
+}
+$("ftoggle").onclick = () => setFilters($("filters").classList.contains("closed"));
+{
+  let saved = null;
+  try { saved = localStorage.getItem("kp.filters"); } catch (e) {}
+  setFilters(saved === null ? !phone.matches : saved === "1");
+}
+// the header changes height (filters opened, a selection): the grid and the thumb follow the scroller
+new ResizeObserver(() => { if (flat) renderGrid(false); fsUpdate(); }).observe(scroller);
 window.addEventListener("hashchange", () => { closeView(); view = viewFromHash(); sel.clear(); refreshSel(); loadStats(); reload(); });
 function viewFromHash() {
   const h = new URLSearchParams(location.hash.slice(1));
@@ -639,9 +684,9 @@ $("restore").onclick = () => doRestore([...sel]);
 for (const id of ["month", "sort"]) $(id).onchange = reload;
 $("qmode").onchange = () => { $("q").placeholder = $("qmode").value === "text" ? "描述画面，如：海边的日落" : "路径、相机、镜头…"; if ($("q").value.trim()) reload(); };
 let qt; $("q").oninput = () => { clearTimeout(qt); qt = setTimeout(reload, 300); };
-window.addEventListener("scroll", () => {
+scroller.addEventListener("scroll", () => {
   if (flat) onScrollFlat();
-  else if (innerHeight + scrollY > document.body.offsetHeight - 1200) more();
+  else if (VH() + SY() > scroller.scrollHeight - 1200) more();
   fsUpdate();
   if (fs.classList.contains("on")) fsShow();
 }, { passive:true });
