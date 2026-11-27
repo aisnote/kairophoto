@@ -78,6 +78,22 @@ main { padding:12px 16px 60px; }
 #side a { color:var(--acc); text-decoration:none; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
 #vbar { display:none; }
+/* the flat lists: only the rows on screen exist; the grid is as tall as all of them */
+.vgrid { position:relative; }
+.vgrid .tile { position:absolute; aspect-ratio:auto; }
+.tile.ph { background:#1b1e24; cursor:default; }
+/* the fast-scroll thumb: drag it to go anywhere; it says which month is there */
+#fs { position:fixed; right:2px; width:30px; height:48px; border-radius:15px; background:rgba(60,66,78,.92); border:1px solid #4a5160;
+      z-index:6; display:none; opacity:0; transition:opacity .25s; touch-action:none; cursor:grab; color:#cfd5de; font-size:15px;
+      align-items:center; justify-content:center; user-select:none; -webkit-user-select:none; }
+#fs.on { display:flex; }
+#fs.show, #fs.drag { opacity:1; }
+#fs.drag { background:var(--acc); border-color:var(--acc); color:#fff; cursor:grabbing; }
+#fslabel { position:fixed; right:40px; z-index:6; background:var(--acc); color:#fff; padding:4px 10px; border-radius:12px; font-size:14px;
+           display:none; pointer-events:none; white-space:nowrap; }
+#fslabel.show { display:block; }
+header { transition:transform .2s; }
+header.away { transform:translateY(-100%); }
 /* phones: the details panel opens over the picture on demand; a bar at the bottom holds the actions */
 @media (max-width: 760px) {
   #view { background:#000; }
@@ -128,6 +144,7 @@ main { padding:12px 16px 60px; }
   <div id="vbar"><button id="vinfo">信息</button><a id="vdl" href="#"><button>下载</button></a><span style="flex:1"></span><button id="vact" class="danger">移到回收站</button></div>
 </div>
 <div id="toast"></div>
+<div id="fs" title="拖动快速滚动">⇕</div><div id="fslabel"></div>
 <script>
 "use strict";
 const VIEWS = [
@@ -161,6 +178,8 @@ const FLAG_CN = { screenshot:"截图", selfie:"自拍", blurry:"模糊", dark:"�
 const LABEL_CN = { people:"人物", landscape:"风景", document:"文档", food:"美食", pet:"宠物", screen:"屏幕", object:"物品", art:"插画", place:"场所" };
 const PAGE = 300;
 let stats = null, view = VIEWS[0], items = [], total = 0, loading = false, done = false, sel = new Set(), cur = -1, groupsOffset = 0;
+// the flat lists (files by a filter, search results): virtual; pages of PAGE files fetched as they come into view
+let flat = false, pages = new Map(), gen = 0, grid = { cols:1, size:170, row:176, top:0 }, flatBytes = 0;
 const $ = id => document.getElementById(id);
 const gb = b => b >= 1e9 ? (b/1e9).toFixed(2)+" GB" : (b/1e6).toFixed(1)+" MB";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -190,12 +209,12 @@ async function loadStats() {
 }
 
 function searching() { return $("qmode").value === "text" && $("q").value.trim() && stats && stats.ai && stats.ai.available; }
-function query(offset) {
+function query(offset, limit = PAGE) {
   if (searching()) {
     const p = new URLSearchParams({ ...view.f, text:$("q").value.trim(), limit:PAGE });
     return "/api/search?" + p;
   }
-  const p = new URLSearchParams({ ...view.f, limit:PAGE, offset, sort:view.f.sort || $("sort").value });
+  const p = new URLSearchParams({ ...view.f, limit, offset, sort:view.f.sort || $("sort").value });
   const q = $("q").value.trim(); if (q) p.set("q", q);
   const m = $("month").value;
   if (m) { p.set("from", m + "-01"); const [y, mo] = m.split("-").map(Number); p.set("to", mo === 12 ? `${y+1}-01-01` : `${y}-${String(mo+1).padStart(2,"0")}-01`); }
@@ -213,16 +232,166 @@ function tile(f, i, groupBest) {
 
 async function reload() {
   items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; window.scrollTo(0, 0);
+  gen++; pages = new Map(); fsOne = new Map(); flat = !(view.events || view.persons || view.places || view.groups);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
   if (view.person) await personCrumb();
   $("crumb").classList.toggle("show", !!view.crumb);
   $("crumb").innerHTML = view.crumb ? `<a href="#v=${view.back}" style="color:var(--acc)">‹ ${view.backLabel}</a>&nbsp;&nbsp;${esc(view.crumb)}` +
     (view.person ? `&nbsp;&nbsp;<button data-act="name">命名</button> <button data-act="merge">合并到…</button> <button data-act="hide">${view.info && view.info.hidden ? "取消隐藏" : "隐藏"}</button>` : "") : "";
-  await more();
+  if (flat) await startFlat(); else await more();
+  fsUpdate();
+}
+
+// ------------------------------------------------------------------------------------------------ the virtual grid
+function layoutGrid() {
+  const c = $("content"), W = c.clientWidth, gap = 6, min = 170;
+  const cols = Math.max(1, Math.floor((W + gap) / (min + gap)));
+  const size = (W - (cols - 1) * gap) / cols;
+  grid = { cols, size, row:size + gap, gap };
+  const vg = c.querySelector(".vgrid");
+  if (vg) vg.style.height = Math.ceil(total / cols) * grid.row + "px";
+}
+function loadPage(p) {
+  if (pages.has(p)) return pages.get(p);
+  const g = gen;
+  const pr = api(query(p * PAGE)).then(r => {
+    if (g !== gen) return;
+    if (searching()) { r.total = r.files.length; r.bytes = r.files.reduce((a, f) => a + f.size, 0); }
+    r.files.forEach((f, k) => { items[p * PAGE + k] = f; });
+    if (p === 0) flatBytes = r.bytes;
+    renderGrid(true);
+    return r;
+  }).catch(e => { pages.delete(p); $("more").textContent = "出错了：" + e.message; });
+  pages.set(p, pr);
+  return pr;
+}
+async function startFlat() {
+  $("more").textContent = "加载中…";
+  const g = gen;
+  const first = await loadPage(0);
+  if (g !== gen || !first) return;
+  total = searching() ? first.files.length : first.total;
+  items.length = total;
+  $("content").innerHTML = `<div class="vgrid"></div>`;
+  layoutGrid();
+  renderGrid(true);
+  done = true;
+  $("more").textContent = searching() ? `与“${esc($("q").value.trim())}”最相近的 ${total} 个（共比较 ${first.searched} 张）` :
+    (total ? `共 ${total} 个，${gb(flatBytes)}` : "这里是空的");
+}
+let shown = "";
+function renderGrid(force) {
+  const vg = $("content").querySelector(".vgrid");
+  if (!vg || !flat) return;
+  const top = vg.getBoundingClientRect().top + scrollY;
+  const r0 = Math.max(0, Math.floor((scrollY - top) / grid.row) - 4);
+  const r1 = Math.min(Math.ceil(total / grid.cols), Math.ceil((scrollY + innerHeight - top) / grid.row) + 4);
+  const key = r0 + ":" + r1 + ":" + grid.cols;
+  if (!force && key === shown) return;
+  shown = key;
+  let html = "";
+  for (let i = r0 * grid.cols; i < Math.min(total, r1 * grid.cols); i++) {
+    const x = (i % grid.cols) * (grid.size + grid.gap), y = Math.floor(i / grid.cols) * grid.row;
+    const style = `left:${x}px;top:${y}px;width:${grid.size}px;height:${grid.size}px`;
+    const f = items[i];
+    if (f) html += tile(f, i).replace('<div class="', `<div style="${style}" class="`);
+    else { html += `<div class="tile ph" style="${style}"></div>`; if (!fsDragging) loadPage(Math.floor(i / PAGE)); }
+  }
+  vg.innerHTML = html;
+}
+let rendering = false;
+function onScrollFlat() {
+  if (rendering) return;
+  rendering = true;
+  requestAnimationFrame(() => { rendering = false; renderGrid(false); });
+}
+window.addEventListener("resize", () => { if (flat) { layoutGrid(); renderGrid(true); } fsUpdate(); });
+
+// ------------------------------------------------------------------------------------------------ the fast-scroll thumb
+const fs = $("fs"), fsl = $("fslabel");
+let fsTimer = 0, fsDragging = false, fsWant = -1, fsAsking = false, fsOne = new Map();
+function fsTrack() {
+  const h = document.querySelector("header").getBoundingClientRect();
+  const top = Math.max(8, h.bottom + 8);
+  return { top, height:innerHeight - top - 12 - fs.offsetHeight };
+}
+function fsUpdate() {
+  const max = document.documentElement.scrollHeight - innerHeight;
+  fs.classList.toggle("on", max > innerHeight * 2);
+  if (!fs.classList.contains("on")) return;
+  const t = fsTrack(), frac = max > 0 ? scrollY / max : 0;
+  fs.style.top = (t.top + frac * Math.max(0, t.height)) + "px";
+}
+function fsLabel() {
+  if (!flat || !total) { fsl.classList.remove("show"); return; }
+  const vg = $("content").querySelector(".vgrid");
+  const top = vg ? vg.getBoundingClientRect().top + scrollY : 0;
+  const i = Math.min(total - 1, Math.max(0, Math.floor((scrollY + innerHeight / 3 - top) / grid.row) * grid.cols));
+  const f = items[i] || fsOne.get(i);
+  const sort = view.f.sort || $("sort").value;
+  let text = "…";
+  if (f) text = sort === "size" ? gb(f.size) : sort === "path" ? (f.rel || f.path).split(/[\\/]/).slice(0, -1).join("\\") || "\\" : (f.taken || "").slice(0, 7) || "无日期";
+  else if (!searching()) {
+    // not loaded: that one file alone, at most every 100 ms (the pages it passes over are not fetched while dragging)
+    fsWant = i;
+    if (!fsAsking) {
+      fsAsking = true;
+      setTimeout(async () => {
+        const at = fsWant, g = gen;
+        try { const r = await api(query(at, 1)); if (g === gen && r.files[0]) fsOne.set(at, r.files[0]); } catch (e) {}
+        fsAsking = false;
+        if (fsDragging) fsLabel();
+      }, 100);
+    }
+  }
+  fsl.textContent = text;
+  fsl.style.top = (parseFloat(fs.style.top) + fs.offsetHeight / 2 - 14) + "px";
+  fsl.classList.add("show");
+}
+function fsShow() {
+  fs.classList.add("show");
+  clearTimeout(fsTimer);
+  if (!fsDragging) fsTimer = setTimeout(() => fs.classList.remove("show"), 1500);
+}
+fs.addEventListener("pointerdown", e => {
+  fsDragging = true;
+  fs.setPointerCapture(e.pointerId);
+  fs.classList.add("drag", "show");
+  fs.dataset.grab = e.clientY - fs.getBoundingClientRect().top;
+  e.preventDefault();
+});
+fs.addEventListener("pointermove", e => {
+  if (!fsDragging) return;
+  const t = fsTrack(), max = document.documentElement.scrollHeight - innerHeight;
+  const frac = Math.min(1, Math.max(0, (e.clientY - +fs.dataset.grab - t.top) / Math.max(1, t.height)));
+  window.scrollTo(0, frac * max);
+  fsUpdate();
+  fsLabel();
+});
+const fsEnd = () => {
+  if (!fsDragging) return;
+  fsDragging = false;
+  fs.classList.remove("drag");
+  fsl.classList.remove("show");
+  fsShow();
+  renderGrid(true);                       // now the pages where it stopped
+};
+fs.addEventListener("pointerup", fsEnd);
+fs.addEventListener("pointercancel", fsEnd);
+
+// ------------------------------------------------------------------------------------------------ phones: the header out of the way
+let lastY = 0;
+const phone = matchMedia("(max-width: 760px)");
+function onScrollHeader() {
+  const h = document.querySelector("header"), y = scrollY;
+  if (!phone.matches || sel.size || y < 80) h.classList.remove("away");
+  else if (y > lastY + 6 || fsDragging) h.classList.add("away");
+  else if (y < lastY - 6) h.classList.remove("away");
+  lastY = y;
 }
 async function more() {
-  if (loading || done) return;
+  if (loading || done || flat) return;
   loading = true; $("more").textContent = "加载中…";
   try {
     if (view.events) {
@@ -266,17 +435,6 @@ async function more() {
       $("content").insertAdjacentHTML("beforeend", html);
       total = g.groups; done = groupsOffset >= g.groups || !g.list.length;
       $("more").textContent = done ? (g.groups ? `共 ${g.groups} 组，建议删除的可释放 ${gb(g.bytes_to_free)}` : "没有这类照片") : "";
-    } else {
-      const r = await api(query(items.length));
-      if (searching()) { r.total = r.files.length; r.bytes = r.files.reduce((a, f) => a + f.size, 0); }
-      total = r.total;
-      let grid = $("content").querySelector(".grid");
-      if (!grid) { $("content").innerHTML = `<div class="grid"></div>`; grid = $("content").querySelector(".grid"); }
-      grid.insertAdjacentHTML("beforeend", r.files.map((f, k) => tile(f, items.length + k)).join(""));
-      items.push(...r.files);
-      done = items.length >= total || !r.files.length || searching();
-      $("more").textContent = searching() ? `与“${esc($("q").value.trim())}”最相近的 ${total} 个（共比较 ${r.searched} 张）` :
-        done ? (total ? `共 ${total} 个，${gb(r.bytes)}` : "这里是空的") : "";
     }
   } catch (e) { $("more").textContent = "出错了：" + e.message; }
   loading = false;
@@ -285,7 +443,7 @@ async function more() {
 function refreshSel() {
   $("bar").classList.toggle("show", sel.size > 0);
   document.body.classList.toggle("selecting", sel.size > 0);
-  const bytes = items.filter(f => sel.has(f.id)).reduce((a, f) => a + f.size, 0);
+  const bytes = items.filter(f => f && sel.has(f.id)).reduce((a, f) => a + f.size, 0);
   $("selinfo").textContent = `已选 ${sel.size} 个（${gb(bytes)}）`;
   document.querySelectorAll(".tile").forEach(t => t.classList.toggle("sel", sel.has(+t.dataset.id)));
 }
@@ -302,7 +460,7 @@ $("content").addEventListener("click", e => {
   const t = e.target.closest(".tile"); if (!t) return;
   const i = +t.dataset.i, id = +t.dataset.id;
   if (e.target.classList.contains("check") || sel.size || e.ctrlKey || e.metaKey || e.shiftKey) {
-    if (e.shiftKey && lastClick >= 0) { const [a, b] = [Math.min(lastClick, i), Math.max(lastClick, i)]; for (let k = a; k <= b; k++) sel.add(items[k].id); }
+    if (e.shiftKey && lastClick >= 0) { const [a, b] = [Math.min(lastClick, i), Math.max(lastClick, i)]; for (let k = a; k <= b; k++) if (items[k]) sel.add(items[k].id); }
     else if (sel.has(id)) sel.delete(id); else sel.add(id);
     lastClick = i; refreshSel(); return;
   }
@@ -318,19 +476,25 @@ function viewFromHash() {
   if (h.has("place")) return { key:"place", f:{ place:h.get("place") }, crumb:"在 " + h.get("place") + " 拍的", back:"places", backLabel:"地点" };
   return VIEWS.find(v => v.key === h.get("v")) || VIEWS[0];
 }
-$("selall").onclick = () => { items.forEach(f => sel.add(f.id)); refreshSel(); };
+$("selall").onclick = () => { items.forEach(f => f && sel.add(f.id)); refreshSel(); };
 $("selnone").onclick = () => { sel.clear(); refreshSel(); };
 $("trash").onclick = () => doTrash([...sel]);
 $("restore").onclick = () => doRestore([...sel]);
 for (const id of ["month", "sort"]) $(id).onchange = reload;
 $("qmode").onchange = () => { $("q").placeholder = $("qmode").value === "text" ? "描述画面，如：海边的日落" : "路径、相机、镜头…"; if ($("q").value.trim()) reload(); };
 let qt; $("q").oninput = () => { clearTimeout(qt); qt = setTimeout(reload, 300); };
-window.addEventListener("scroll", () => { if (innerHeight + scrollY > document.body.offsetHeight - 1200) more(); });
+window.addEventListener("scroll", () => {
+  if (flat) onScrollFlat();
+  else if (innerHeight + scrollY > document.body.offsetHeight - 1200) more();
+  onScrollHeader();
+  fsUpdate();
+  if (fs.classList.contains("on")) fsShow();
+}, { passive:true });
 
 async function doTrash(ids) {
   if (!ids.length) return;
   if (!stats.trash_dir) { toast("还没有设置回收站目录：kairophoto config trash <目录>"); return; }
-  const bytes = items.filter(f => ids.includes(f.id)).reduce((a, f) => a + f.size, 0);
+  const bytes = items.filter(f => f && ids.includes(f.id)).reduce((a, f) => a + f.size, 0);
   if (!confirm(`把 ${ids.length} 个文件（${gb(bytes)}）移到回收站目录？\n${stats.trash_dir}\n\n原文件会被移走，可以在“回收站”里恢复。`)) return;
   try {
     const r = await api("/api/trash", { ids });
@@ -393,6 +557,8 @@ function reasonCN(r) {
 // ------------------------------------------------------------------------------------------------ the viewer
 async function open(i) {
   if (i < 0 || i >= items.length) return;
+  if (!items[i] && flat) await loadPage(Math.floor(i / PAGE));
+  if (!items[i]) return;
   cur = i;
   const f = items[i];
   $("view").classList.add("show");
@@ -445,7 +611,7 @@ $("stage").addEventListener("touchend", e => {
 function closeView() { $("side").classList.remove("show"); $("view").classList.remove("show"); $("stage").innerHTML = ""; cur = -1; }
 $("close").onclick = closeView;
 $("prev").onclick = () => open(cur - 1);
-$("next").onclick = () => { if (cur + 1 >= items.length) more().then(() => open(cur + 1)); else open(cur + 1); };
+$("next").onclick = () => { if (cur + 1 >= items.length && !flat) more().then(() => open(cur + 1)); else open(cur + 1); };
 document.addEventListener("keydown", e => {
   if (cur < 0) return;
   if (e.key === "Escape") closeView();
