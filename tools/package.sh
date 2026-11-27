@@ -90,7 +90,7 @@ $(cat "$ROOT/tools/build_libheif.sh")
 EOF
 # the read-me (English and Chinese), and what Claude Code (and other coding agents) read when started in the folder
 cp "$ROOT/tools/README.txt" "$OUT/README.txt"
-cp "$ROOT/tools/CLAUDE.md" "$OUT/CLAUDE.md"
+cp "$ROOT/tools/CLAUDE.md" "$OUT/CLAUDE.md"          # Claude Code: "@AGENTS.md"
 cp "$ROOT/AGENTS.md" "$OUT/AGENTS.md"
 
 # the zip: forward slashes inside (Compress-Archive would write backslashes)

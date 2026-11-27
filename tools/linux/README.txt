@@ -28,7 +28,8 @@ The catalogue lives in ~/.local/share/KairoPhoto (or $XDG_DATA_HOME/KairoPhoto; 
   ./kairophoto empty-trash --dry-run       delete for good the copies in the trash (--all: everything); then --yes
   ./kairophoto people / events / places / dupes / search "sunset at the beach"
 
-With Claude Code: open a terminal in this folder and run claude; CLAUDE.md and AGENTS.md tell it how to use KairoPhoto.
+With a coding agent: open a terminal in this folder and run claude (Claude Code) or codex (Codex); AGENTS.md tells it
+how to use KairoPhoto (Claude Code reads it through CLAUDE.md).
 To drive it from your phone: claude remote-control (see https://aisnote.github.io/kairophoto-app/).
 
 
@@ -57,5 +58,6 @@ CUDA 13 的 NVIDIA 驱动，580 或更新）。之后 AI 自动用显卡；显�
   ./kairophoto empty-trash --dry-run       永久删除回收站里的重复副本（--all：全部）；确认后加 --yes
   ./kairophoto people / events / places / dupes / search "海边的日落"
 
-配合 Claude Code：在这个目录打开终端运行 claude，CLAUDE.md 和 AGENTS.md 会告诉它怎么用 KairoPhoto。
+配合 AI 编程助手：在这个目录打开终端运行 claude（Claude Code）或 codex（Codex），AGENTS.md 会告诉它怎么用
+KairoPhoto（Claude Code 通过 CLAUDE.md 读到它）。
 想在手机上遥控：claude remote-control（见 https://aisnote.github.io/kairophoto-app/）。

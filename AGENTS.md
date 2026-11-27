@@ -1,4 +1,37 @@
-# kairophoto for coding agents
+# KairoPhoto, for coding agents (Claude Code, Codex and others)
+
+This folder holds kairophoto (`kairophoto.exe` on Windows, `kairophoto` on Linux), a photo and video catalogue for this
+computer. The person you are working with wants to clean up and find their photos, often from their phone (Claude
+Code's Remote Control, or any agent they reach from afar). Claude Code reads this file through CLAUDE.md; Codex and
+other agents read it directly.
+
+## Working with the person
+
+- Run the program in this folder with `--json` and read its JSON: `.\kairophoto.exe <command> --json` in PowerShell
+  on Windows, `./kairophoto <command> --json` on Linux. Tell the person the result in their language.
+- First `doctor --json`. If the trash folder is not set, ask where it should be, then `config trash <folder>`. If ffmpeg
+  is missing and they have videos, offer `get-ffmpeg.ps1` (Windows) or `./get-ffmpeg.sh` (Linux). On Linux with an
+  NVIDIA card, when doctor says the GPU is not usable, offer `./get-cuda.sh` (about 2 GB, no root).
+- A first scan of a large library takes long (the AI looks at every picture: 8 to 10 a second on an older CPU, about
+  150 on a recent one, over 1,000 with an NVIDIA GPU on Linux). Start it so that it keeps running and tell them;
+  scanning again later only looks at what is new.
+- Files are never changed. Only `trash` moves files (to the trash folder) and `restore` moves them back. Before any
+  `trash`: run it with `--dry-run`, show what would move and why, and wait for the person to agree. Never pass `--yes`
+  to `trash --suggested` without their go-ahead.
+- Extra exact copies in one go: `trash --copies --dry-run`, show the count and space, then with their agreement
+  `trash --copies --yes` (each file is compared byte for byte with the copy kept; anything in doubt stays).
+- `empty-trash` deletes for good and cannot be undone: `--dry-run` first, then `--yes` only when they agree. Without
+  `--all` it deletes only copies of files still kept; `--all` also deletes files that exist nowhere else: say so.
+- `serve` runs the web page (it keeps running): give them the address it prints that starts with their network's
+  address (192.168…), which they can open on their phone.
+- What it touches outside this folder: its catalogue (`%LOCALAPPDATA%\KairoPhoto` on Windows, `~/.local/share/KairoPhoto`
+  on Linux; `--data <folder>` for another), the trash folder, and the network port of `serve`. An agent that runs
+  commands in a sandbox (Codex does by default) needs these allowed by the person.
+- Options come after the command: `./kairophoto doctor --data <folder> --json`, not `./kairophoto --data <folder> doctor`.
+- A library kept by another program (Lomorage: `Photos/master` and `Photos/preview`) is understood: its thumbnails are
+  not catalogued.
+
+## The command line
 
 kairophoto catalogues photo and video folders and helps clean them up. Use it through its command line with `--json`:
 every command then prints exactly one JSON document on stdout (progress goes to stderr) and exits 0 (done), 1 (failed)

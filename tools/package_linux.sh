@@ -113,7 +113,7 @@ The license texts are in licenses/.
 $(cat "$ROOT/tools/build_linux_release.sh")
 EOF
 cp "$ROOT/tools/linux/README.txt" "$D/README.txt"
-cp "$ROOT/tools/linux/CLAUDE.md" "$D/CLAUDE.md"
+cp "$ROOT/tools/CLAUDE.md" "$D/CLAUDE.md"          # Claude Code: "@AGENTS.md"
 cp "$ROOT/AGENTS.md" "$D/AGENTS.md"
 cp "$D/LICENSE.txt" "$A/LICENSE.txt"
 
