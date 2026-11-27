@@ -115,6 +115,7 @@ void walk(const std::string& root, const std::vector<std::string>& skip, const s
             e.path = full;
             e.size = (uint64_t(d.nFileSizeHigh) << 32) | d.nFileSizeLow;
             e.mtime = filetime_ms(d.ftLastWriteTime);
+            e.created = filetime_ms(d.ftCreationTime);
             on_file(e);
         } while (FindNextFileW(h, &d));
         FindClose(h);
@@ -186,6 +187,12 @@ bool move_file(const std::string& from, const std::string& to, std::string& erro
     if (!stat_file(to, size2, t) || size2 != size) { error = "the copy came out wrong; the original is kept"; DeleteFileW(longw(to).c_str()); return false; }
     if (!DeleteFileW(longw(from).c_str())) { error = "copied, but the original could not be removed: " + last_error(); return false; }
     return true;
+}
+
+int64_t created_ms(const std::string& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(longw(path).c_str(), GetFileExInfoStandard, &a)) return 0;
+    return filetime_ms(a.ftCreationTime);
 }
 
 static HANDLE open_read(const std::string& path, DWORD flags) {

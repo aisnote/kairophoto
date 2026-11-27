@@ -52,7 +52,8 @@ struct FileInfo {
     std::string path, rel, ext, kind;                 // kind: "photo" or "video"
     uint64_t size = 0;
     int64_t mtime = 0;
-    std::string hash;                                 // xxh3-128 of the whole file (photos); of its size, start, middle and end (videos)
+    int64_t created = 0;                              // when it was written to this disk (ms); 0: not known
+    std::string hash;                                // xxh3-128 of the whole file (photos); of its size, start, middle and end (videos)
     int width = 0, height = 0;                        // as shown (orientation applied)
     double duration = 0;                              // seconds, videos
     int64_t taken = 0;                                // the time it was taken, local wall time as seconds since 1970
@@ -111,8 +112,10 @@ class Library {
     std::vector<std::pair<int64_t, std::string>> roots();
 
     // What the catalogue knows of the files under a root: path key -> (id, size, mtime, version, status)
-    struct Known { int64_t id, size, mtime; int version; std::string status; };
+    struct Known { int64_t id, size, mtime; int version; std::string status; int64_t created; };
     std::unordered_map<std::string, Known> known(int64_t root_id);
+    // the creation times of unchanged files (a scan finds them in the listing): (id, created ms)
+    void set_created(const std::vector<std::pair<int64_t, int64_t>>& id_created);
 
     void save(const std::vector<FileInfo>& batch);          // one transaction
     std::vector<AiTodo> ai_todo();                          // files the AI pass has not looked at (or did so with an older version)
@@ -173,7 +176,8 @@ class Library {
     json::Value restore(const std::vector<int64_t>& ids, bool dry_run);
 
     // Every extra exact copy to the trash at once (cleanup.cpp). Of each set of files with the same content (also inside
-    // a group of near duplicates) one stays; any other copy moves only once it is shown to be truly redundant, then and
+    // a group of near duplicates; folders and accounts do not matter) the one written to the disk first stays
+    // (first_copy(), with the creation times read from the disk then); any other copy moves only once it is shown to be truly redundant, then and
     // there: the kept one is on disk, outside the trash folder, is another file on disk (not the same one through another
     // path or a hard link) and has the very same bytes (both read through and compared). Anything in doubt stays.
     // Sets after the id `after` (a set's first id), in order, until budget_ms has passed (the page calls again with `next`).
@@ -209,5 +213,17 @@ class Library {
 };
 
 json::Value flags_json(uint32_t flags);
+
+// Of two files with the same content, whether a is the one to keep: the one written to the disk first (its creation
+// time; a copy is created when it is copied), wherever it is. A time not known (0) counts as last; ties: the shorter
+// path, then the older modification time, then the lower id.
+inline bool first_copy(int64_t a_created, const std::string& a_rel, int64_t a_mtime, int64_t a_id,
+                       int64_t b_created, const std::string& b_rel, int64_t b_mtime, int64_t b_id) {
+    const int64_t ac = a_created > 0 ? a_created : INT64_MAX, bc = b_created > 0 ? b_created : INT64_MAX;
+    if (ac != bc) return ac < bc;
+    if (a_rel.size() != b_rel.size()) return a_rel.size() < b_rel.size();
+    if (a_mtime != b_mtime) return a_mtime < b_mtime;
+    return a_id < b_id;
+}
 
 }  // namespace kp

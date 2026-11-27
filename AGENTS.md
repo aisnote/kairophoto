@@ -19,7 +19,8 @@ other agents read it directly.
   `trash`: run it with `--dry-run`, show what would move and why, and wait for the person to agree. Never pass `--yes`
   to `trash --suggested` without their go-ahead.
 - Extra exact copies in one go: `trash --copies --dry-run`, show the count and space, then with their agreement
-  `trash --copies --yes` (each file is compared byte for byte with the copy kept; anything in doubt stays).
+  `trash --copies --yes` (the file written to the disk first stays, whatever folder it is in; each other one is
+  compared byte for byte with it; anything in doubt stays).
 - `empty-trash` deletes for good and cannot be undone: `--dry-run` first, then `--yes` only when they agree. Without
   `--all` it deletes only copies of files still kept; `--all` also deletes files that exist nowhere else: say so.
 - `serve` runs the web page (it keeps running): give them the address it prints that starts with their network's
@@ -53,7 +54,7 @@ anywhere else: say so plainly before asking.
 | `dupes [--kind exact\|similar]` | `{groups, bytes_to_free, list[{group, kind, count, best, files[ids]}]}` |
 | `explain <id>` | the file, plus `why[]`: each flag with the measured value and the threshold |
 | `trash <id>... \| --suggested [--dry-run] [--yes]` | `{results[{id, ok, path, to, error}], dry_run}` |
-| `trash --copies [--dry-run] [--yes]` | dry run `{groups, files, bytes}`; else `{groups, checked, moved, moved_bytes, skipped[{id, path, error}]}`: every extra exact copy (of each set of identical files one stays), each compared byte for byte with the one kept and moved only if identical and another file on disk |
+| `trash --copies [--dry-run] [--yes]` | dry run `{groups, files, bytes}`; else `{groups, checked, moved, moved_bytes, skipped[{id, path, error}]}`: every extra exact copy (of each set of identical files, wherever they are, the one written to the disk first stays: the original), each compared byte for byte with the one kept and moved only if identical and another file on disk |
 | `restore <id>... [--dry-run]` | `{results[{id, ok, path, from, error}], dry_run}` |
 | `empty-trash [--all] [--dry-run] [--yes]` | dry run `{files, bytes, copies, copies_bytes}`; else `{checked, deleted, deleted_bytes, skipped[]}`: deletes for good the files in the trash of which an identical file is still kept (checked byte for byte again); `--all`: every file in the trash |
 | `config trash <folder>` / `config show` | `{trash_dir}` / `{catalogue, trash_dir}` |

@@ -30,6 +30,13 @@ namespace fs = std::filesystem;
 
 static std::string err_text(int e) { return std::strerror(e); }
 static int64_t ts_ms(const struct timespec& t) { return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000; }
+static int64_t sx_ms(const struct statx_timestamp& t) { return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000; }
+
+int64_t created_ms(const std::string& path) {
+    struct statx sx;
+    if (::statx(AT_FDCWD, path.c_str(), 0, STATX_BTIME, &sx) != 0 || !(sx.stx_mask & STATX_BTIME)) return 0;
+    return sx_ms(sx.stx_btime);
+}
 
 char separator() { return '/'; }
 std::string native(std::string path) { return path; }
@@ -72,10 +79,10 @@ void walk(const std::string& root, const std::vector<std::string>& skip, const s
             const char* n = e->d_name;
             if (!std::strcmp(n, ".") || !std::strcmp(n, "..")) continue;
             const std::string full = dir + (dir.back() == '/' ? "" : "/") + n;
-            struct stat st;
-            // no symlinks followed (Windows: reparse points are not entered); the size and time come from the same call
-            if (::fstatat(dfd, n, &st, AT_SYMLINK_NOFOLLOW) != 0) { on_error(full, err_text(errno)); continue; }
-            if (S_ISDIR(st.st_mode)) {
+            struct statx sx;
+            // no symlinks followed (Windows: reparse points are not entered); the size and times come from the same call
+            if (::statx(dfd, n, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &sx) != 0) { on_error(full, err_text(errno)); continue; }
+            if (S_ISDIR(sx.stx_mode)) {
                 if (n[0] == '.' || !std::strcmp(n, "lost+found")) continue;
                 const std::string k = key_of(full);
                 if (std::find(skip_keys.begin(), skip_keys.end(), k) != skip_keys.end()) continue;
@@ -83,11 +90,12 @@ void walk(const std::string& root, const std::vector<std::string>& skip, const s
                 subdirs.push_back(full);
                 continue;
             }
-            if (!S_ISREG(st.st_mode) || n[0] == '.') continue;             // hidden files, like hidden ones on Windows
+            if (!S_ISREG(sx.stx_mode) || n[0] == '.') continue;             // hidden files, like hidden ones on Windows
             DirEntry de;
             de.path = full;
-            de.size = uint64_t(st.st_size);
-            de.mtime = ts_ms(st.st_mtim);
+            de.size = uint64_t(sx.stx_size);
+            de.mtime = sx_ms(sx.stx_mtime);
+            de.created = (sx.stx_mask & STATX_BTIME) ? sx_ms(sx.stx_btime) : 0;   // not every file system keeps it
             on_file(de);
         }
         ::closedir(d);

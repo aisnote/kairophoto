@@ -51,6 +51,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     // 1. what to analyse
     std::vector<FileInfo> todo;
     std::vector<int64_t> seen;
+    std::vector<std::pair<int64_t, int64_t>> created;    // unchanged files whose creation time the catalogue lacks or has wrong
     std::vector<int64_t> roots;
     ScanProgress pr;
     auto last = Clock::now();
@@ -70,11 +71,12 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
             if (!opt.force && it != known.end() && it->second.size == int64_t(e.size) && it->second.mtime == e.mtime && it->second.version == kAnalysisVersion &&
                 it->second.status != "trashed") {
                 seen.push_back(it->second.id);
+                if (it->second.created != e.created) created.push_back({it->second.id, e.created});
                 rep.unchanged++;
                 pr.unchanged++;
             } else {
                 FileInfo f;
-                f.root_id = rid; f.path = e.path; f.size = e.size; f.mtime = e.mtime; f.ext = ext; f.kind = video ? "video" : "photo";
+                f.root_id = rid; f.path = e.path; f.size = e.size; f.mtime = e.mtime; f.created = e.created; f.ext = ext; f.kind = video ? "video" : "photo";
                 f.rel = e.path.size() > root.size() ? e.path.substr(root.size() + (root.back() == platform::separator() ? 0 : 1)) : e.path;
                 todo.push_back(std::move(f));
             }
@@ -90,6 +92,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     for (auto& d : rep.skipped_dirs) rep.forgotten += lib.forget_under(d);
     if (rep.forgotten) lib.prune_thumbs();
     lib.touch_seen(seen, scan_ms);
+    lib.set_created(created);                  // the first scan with this version fills them in for the whole catalogue
     rep.walk_seconds = since(t0);
     pr.walking = false;
     pr.todo = int64_t(todo.size());

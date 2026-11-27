@@ -296,6 +296,27 @@ int main(int argc, char** argv) {
         CHECK(platform::exists(photos + platform::native("/sub/b copy.jpg")) && platform::exists(photos + platform::native("/sub/c link.jpg")));
         CHECK(lib.trash_copies(true, 0, 0)["files"].integer() == 2);                     // the two left, nothing else
 
+        // the original is the file written to the disk first, wherever it is: not the shorter path
+        fs::create_directories(photos + platform::native("/sub/deep"));
+        write_jpeg(photos + platform::native("/sub/deep/e original.jpg"), make_picture(1600, 1200, 41), 90);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        fs::copy_file(photos + platform::native("/sub/deep/e original.jpg"), photos + platform::native("/e.jpg"));   // later, shorter
+        if (platform::created_ms(photos + platform::native("/e.jpg")) > platform::created_ms(photos + platform::native("/sub/deep/e original.jpg"))) {
+            scan(lib, o, nullptr);
+            const json::Value es = lib.query(json::Value::object({{"q", "e"}, {"limit", int64_t(100)}}));
+            for (auto& f : es["files"].items())
+                if (f["rel"].str() == platform::native("sub/deep/e original.jpg")) CHECK(f["best"].boolean());   // the page's "keep"
+            auto te = lib.trash_copies(false, 0, 60000);
+            CHECK(te["moved"].integer() == 1);
+            CHECK(!platform::exists(photos + platform::native("/e.jpg")));
+            CHECK(platform::exists(photos + platform::native("/sub/deep/e original.jpg")));
+            const json::Value tr = lib.query(json::Value::object({{"status", "trashed"}, {"limit", int64_t(100)}}));
+            for (auto& f : tr["files"].items())                                          // back: the trash tests below count on it
+                if (f["rel"].str() == "e.jpg") CHECK(lib.restore({f["id"].integer()}, false)[size_t(0)]["ok"].boolean());
+        } else {
+            std::printf("  (this file system keeps no creation times: the original-first check is skipped)\n");
+        }
+
         // emptying the trash: by default only copies of a file still kept, checked again
         int64_t pocket = 0, link = 0;
         const json::Value now = lib.query(json::Value::object({{"limit", int64_t(100)}}));

@@ -68,6 +68,7 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "face_version", "INTEGER");
     add_column("files", "tiny", "BLOB");                    // tiny(): a 32-pixel picture made from the thumbnail
     db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
+    add_column("files", "created", "INTEGER");               // when the file was written to the disk (keeps the first of copies)
     add_column("trash_log", "copy_of", "INTEGER");          // trash_copies(): the file kept, of which this was a copy
     add_column("trash_log", "deleted_ms", "INTEGER");       // empty_trash(): deleted for good
     if (setting("schema").empty()) set_setting("schema", "1");
@@ -121,10 +122,23 @@ std::vector<std::pair<int64_t, std::string>> Library::roots() {
 
 std::unordered_map<std::string, Library::Known> Library::known(int64_t root_id) {
     std::unordered_map<std::string, Known> m;
-    auto s = db_->prepare("SELECT pkey, id, size, mtime, version, status FROM files WHERE root_id=?");
+    auto s = db_->prepare("SELECT pkey, id, size, mtime, version, status, COALESCE(created, 0) FROM files WHERE root_id=?");
     s.bind(1, root_id);
-    while (s.step()) m[s.text(0)] = Known{s.i64(1), s.i64(2), s.i64(3), int(s.i64(4)), s.text(5)};
+    while (s.step()) m[s.text(0)] = Known{s.i64(1), s.i64(2), s.i64(3), int(s.i64(4)), s.text(5), s.i64(6)};
     return m;
+}
+
+void Library::set_created(const std::vector<std::pair<int64_t, int64_t>>& id_created) {
+    if (id_created.empty()) return;
+    std::lock_guard<std::mutex> l(mu_);
+    Transaction t(*db_);
+    auto s = db_->prepare("UPDATE files SET created=? WHERE id=?");
+    for (auto& [id, created] : id_created) {
+        if (created > 0) s.bind(1, created); else s.bind_null(1);
+        s.bind(2, id);
+        s.run();
+    }
+    t.commit();
 }
 
 void Library::save(const std::vector<FileInfo>& batch) {
@@ -133,15 +147,15 @@ void Library::save(const std::vector<FileInfo>& batch) {
     Transaction t(*db_);
     auto s = db_->prepare(R"SQL(
 INSERT INTO files(root_id,path,pkey,rel,ext,kind,size,mtime,hash,width,height,duration,taken,taken_text,lat,lon,make,model,lens,software,
-                  phash,dhash,sharpness,brightness,dark_frac,bright_frac,flags,category,thumb,status,error,version,seen_ms,scanned_ms)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  phash,dhash,sharpness,brightness,dark_frac,bright_frac,flags,category,thumb,status,error,version,seen_ms,scanned_ms,created)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, rel=excluded.rel, ext=excluded.ext, kind=excluded.kind,
   size=excluded.size, mtime=excluded.mtime, hash=excluded.hash, width=excluded.width, height=excluded.height, duration=excluded.duration,
   taken=excluded.taken, taken_text=excluded.taken_text, lat=excluded.lat, lon=excluded.lon, make=excluded.make, model=excluded.model,
   lens=excluded.lens, software=excluded.software, phash=excluded.phash, dhash=excluded.dhash, sharpness=excluded.sharpness,
   brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
   category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
-  seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, trash_path=NULL, trashed_ms=NULL,
+  seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, created=excluded.created, trash_path=NULL, trashed_ms=NULL,
   faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL, face_version=NULL, tiny=NULL
 )SQL");
     const int64_t now = platform::now_ms();
@@ -155,6 +169,7 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
         s.bind(i++, int64_t(f.phash)); s.bind(i++, int64_t(f.dhash)); s.bind(i++, f.sharpness); s.bind(i++, f.brightness); s.bind(i++, f.dark_frac); s.bind(i++, f.bright_frac);
         s.bind(i++, int64_t(f.flags)); s.bind(i++, f.category); s.bind(i++, f.thumb); s.bind(i++, f.status); s.bind(i++, f.error);
         s.bind(i++, kAnalysisVersion); s.bind(i++, now); s.bind(i++, now);
+        if (f.created > 0) s.bind(i++, f.created); else s.bind_null(i++);
         s.run();
     }
     t.commit();

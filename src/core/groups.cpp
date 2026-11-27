@@ -14,7 +14,7 @@ namespace kp {
 
 namespace {
 struct Row {
-    int64_t id, size, taken, mtime;
+    int64_t id, size, taken, mtime, created;
     std::string hash, rel, ext;
     bool video;
     uint64_t phash, dhash;
@@ -71,9 +71,9 @@ int Library::regroup() {
     std::vector<Row> rows;
     {
         auto s = db_->prepare("SELECT id,size,taken,mtime,hash,kind,rel,ext,phash,dhash,flags,width,height,sharpness,duration,"
-                              "group_id,group_kind,best,suggest,reason FROM files WHERE status='ok' ORDER BY id");
+                              "group_id,group_kind,best,suggest,reason,COALESCE(created,0) FROM files WHERE status='ok' ORDER BY id");
         while (s.step())
-            rows.push_back(Row{s.i64(0), s.i64(1), s.i64(2), s.i64(3), s.text(4), s.text(6), s.text(7), s.text(5) == "video", uint64_t(s.i64(8)),
+            rows.push_back(Row{s.i64(0), s.i64(1), s.i64(2), s.i64(3), s.i64(20), s.text(4), s.text(6), s.text(7), s.text(5) == "video", uint64_t(s.i64(8)),
                                uint64_t(s.i64(9)), uint32_t(s.i64(10)), int(s.i64(11)), int(s.i64(12)), s.f64(13), s.f64(14),
                                s.null(15) ? 0 : s.i64(15), s.text(16), s.text(19), s.i64(17) != 0, s.i64(18) != 0});
     }
@@ -129,13 +129,13 @@ int Library::regroup() {
         for (int i : m) all_same = all_same && rows[size_t(i)].hash == rows[size_t(m[0])].hash;
         const std::string kind = all_same ? "exact" : "similar";
         // the one kept: among those with at least 70% of the most pixels, the sharpest; then the largest file; then the
-        // earliest. Exact copies: the shortest path, then the oldest file (most likely the original).
+        // earliest. Exact copies: the one written to the disk first, wherever it is (the original; see first_copy()).
         int best = m[0];
         if (all_same) {
             for (int i : m) {
                 const Row& a = rows[size_t(i)];
                 const Row& b = rows[size_t(best)];
-                if (a.rel.size() < b.rel.size() || (a.rel.size() == b.rel.size() && a.mtime < b.mtime)) best = i;
+                if (first_copy(a.created, a.rel, a.mtime, a.id, b.created, b.rel, b.mtime, b.id)) best = i;
             }
         } else {
             int64_t maxpx = 0;

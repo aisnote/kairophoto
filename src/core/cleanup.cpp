@@ -34,30 +34,29 @@ std::string redundant(const std::string& copy, const std::string& kept, const st
 Value Library::trash_copies(bool dry_run, int64_t after, int64_t budget_ms) {
     const std::string dir = setting("trash_dir");
     if (dir.empty()) throw std::runtime_error("no trash folder is set: run `kairophoto config trash <folder>` first");
-    // Files of the same content (hash and size), wherever they are: also the exact copies inside a group of near
-    // duplicates (a picture, its copy and a re-saved version). Kept of each: the one the grouping keeps when it is among
-    // them, else as for exact copies, the shortest path, then the oldest file. Sets ordered by their first id.
-    struct Member { int64_t id, size, mtime; std::string path, rel; bool best; };
+    // Files of the same content (hash and size), wherever they are, whatever folder or account they are in: also the
+    // exact copies inside a group of near duplicates (a picture, its copy and a re-saved version). Kept of each: the
+    // one written to the disk first (first_copy()); the others are its copies. Sets ordered by their first id.
+    struct Member { int64_t id, size, mtime, created; std::string path, rel; bool best; };
+    auto choose = [](std::vector<Member>& m) {
+        size_t keep = 0;
+        for (size_t i = 1; i < m.size(); i++) {
+            const Member& a = m[i];
+            const Member& b = m[keep];
+            if (first_copy(a.created, a.rel, a.mtime, a.id, b.created, b.rel, b.mtime, b.id)) keep = i;
+        }
+        for (size_t i = 0; i < m.size(); i++) m[i].best = i == keep;
+    };
     std::map<int64_t, std::vector<Member>> groups;
     {
         std::map<std::pair<std::string, int64_t>, std::vector<Member>> same;
         std::lock_guard<std::mutex> l(mu_);
-        auto s = db_->prepare("SELECT hash, id, size, mtime, path, rel, best FROM files WHERE status='ok' AND hash IN "
+        auto s = db_->prepare("SELECT hash, id, size, mtime, path, rel, COALESCE(created, 0) FROM files WHERE status='ok' AND hash IN "
                               "(SELECT hash FROM files WHERE status='ok' AND hash<>'' GROUP BY hash HAVING COUNT(*)>1) ORDER BY id");
-        while (s.step()) same[{s.text(0), s.i64(2)}].push_back(Member{s.i64(1), s.i64(2), s.i64(3), s.text(4), s.text(5), s.i64(6) != 0});
+        while (s.step()) same[{s.text(0), s.i64(2)}].push_back(Member{s.i64(1), s.i64(2), s.i64(3), s.i64(6), s.text(4), s.text(5), false});
         for (auto& [k, m] : same) {
             if (m.size() < 2 || m.front().id <= after) continue;
-            int keep = -1;
-            for (size_t i = 0; i < m.size(); i++) if (m[i].best) keep = keep < 0 ? int(i) : -2;   // two marked: in doubt
-            if (keep == -1) {
-                keep = 0;
-                for (size_t i = 1; i < m.size(); i++) {
-                    const Member& a = m[i];
-                    const Member& b = m[size_t(keep)];
-                    if (a.rel.size() < b.rel.size() || (a.rel.size() == b.rel.size() && a.mtime < b.mtime)) keep = int(i);
-                }
-            }
-            for (size_t i = 0; i < m.size(); i++) m[i].best = int(i) == keep;
+            choose(m);
             groups[m.front().id] = std::move(m);
         }
     }
@@ -74,7 +73,10 @@ Value Library::trash_copies(bool dry_run, int64_t after, int64_t budget_ms) {
         if (skipped.size() < kMaxSkipped) skipped.push(Value::object({{"id", x.id}, {"path", x.path}, {"error", why}}));
     };
     for (auto it = groups.begin(); it != groups.end(); ++it) {
-        const auto& m = it->second;
+        auto& m = it->second;
+        // the creation times as the disk has them now (the catalogue's are from the last scan)
+        for (auto& x : m) if (const int64_t c = platform::created_ms(x.path); c > 0) x.created = c;
+        choose(m);
         const Member* keep = nullptr;
         int bests = 0;
         for (auto& x : m) if (x.best) { keep = &x; bests++; }

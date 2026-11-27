@@ -862,8 +862,8 @@ async function renderActions() {
       if (!p.files) return;
       a.innerHTML = `<p>${T(`共有 <b>${p.files}</b> 个多余的完全相同副本（${p.groups} 组），可释放 <b>${gb(p.bytes)}</b>。`,
                             `<b>${p.files}</b> extra exact copies (${p.groups} sets), <b>${gb(p.bytes)}</b> to free.`)}</p>` +
-        `<p class="dim">${T("每组保留一张（推荐保留的那张）。移动前逐个读出文件、逐字节和保留的那张比较：只有内容完全一样、而且确实是另一个文件的才移到回收站，有任何疑问的都不动。在“回收站”里可以恢复。",
-                            "One of each set stays (the one marked to keep). Before anything moves, each file is read and compared byte for byte with the one kept: only a true second copy moves to the trash, anything in doubt stays. The trash can bring them back.")}</p>` +
+        `<p class="dim">${T("每组保留最早存进硬盘的那张（原件），不管它在哪个文件夹；之后才出现的都算副本。移动前逐个读出文件、逐字节和保留的那张比较：只有内容完全一样、而且确实是另一个文件的才移到回收站，有任何疑问的都不动。在“回收站”里可以恢复。",
+                            "Of each set, the file written to the disk first (the original) stays, whatever folder it is in; the ones that came later are its copies. Before anything moves, each file is read and compared byte for byte with the one kept: only a true second copy moves to the trash, anything in doubt stays. The trash can bring them back.")}</p>` +
         `<div class="row"><button class="danger" id="docopies">${T("一键把多余副本移到回收站", "Move all extra copies to the trash")}</button></div>`;
       $("docopies").onclick = () => runCopies(p);
     } else {
@@ -901,8 +901,8 @@ async function afterCleaning(text, skipped) {
 }
 async function runCopies(p) {
   if (cleaning) return;
-  if (!confirm(T(`把 ${p.files} 个多余副本（${gb(p.bytes)}）移到回收站？\n${stats.trash_dir}\n\n每组保留一张；每个文件先逐字节核对，和保留的那张完全一样才移动。可以在“回收站”里恢复。`,
-                 `Move ${p.files} extra copies (${gb(p.bytes)}) to the trash?\n${stats.trash_dir}\n\nOne of each set stays; each file is first compared byte for byte with it and moves only if identical. "Trash" brings them back.`))) return;
+  if (!confirm(T(`把 ${p.files} 个多余副本（${gb(p.bytes)}）移到回收站？\n${stats.trash_dir}\n\n每组保留最早存进硬盘的那张；每个文件先逐字节核对，和保留的那张完全一样才移动。可以在“回收站”里恢复。`,
+                 `Move ${p.files} extra copies (${gb(p.bytes)}) to the trash?\n${stats.trash_dir}\n\nThe file of each set written to the disk first stays; each other one is first compared byte for byte with it and moves only if identical. "Trash" brings them back.`))) return;
   cleaning = true;
   const b = $("docopies"); b.disabled = true;
   try {

@@ -13,6 +13,7 @@ struct DirEntry {
     std::string path;          // full path, UTF-8, the system's separators
     uint64_t size = 0;
     int64_t mtime = 0;         // last write time, milliseconds since 1970 (UTC)
+    int64_t created = 0;       // when the file was written to this disk (its creation time), ms since 1970; 0: not known
 };
 
 // Every file under `root`, depth first, with its size and time from the directory listing itself (no extra call per file).
@@ -45,6 +46,10 @@ bool write_file_atomic(const std::string& path, const void* data, size_t size, s
 // Moves a file, making the folders it goes into. Across drives it is copied, the copy checked (size) and only then is the
 // original removed. Never overwrites: false when `to` exists.
 bool move_file(const std::string& from, const std::string& to, std::string& error);
+
+// When a file was written to this disk (its creation time; a copy has the time it was copied), ms since 1970;
+// 0 when the file system does not keep it or the file cannot be read.
+int64_t created_ms(const std::string& path);
 
 // Whether two paths name one file on disk (the same file through another spelling, a subst drive, a junction, a
 // symbolic or hard link): 1 yes, 0 no, -1 cannot tell (one cannot be opened).
