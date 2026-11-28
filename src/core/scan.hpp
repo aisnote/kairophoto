@@ -24,6 +24,7 @@ struct ScanProgress {
 
 struct ScanReport {
     int64_t listed = 0, unchanged = 0, analysed = 0, photos = 0, videos = 0, errors = 0, missing = 0, skipped_other = 0;
+    int64_t reused = 0;                      // of those analysed: content already in the catalogue, its analysis taken (no decoding)
     int groups = 0;
     double seconds = 0, walk_seconds = 0;
     bool stopped = false;

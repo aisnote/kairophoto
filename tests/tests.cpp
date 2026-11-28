@@ -350,6 +350,40 @@ int main(int argc, char** argv) {
         CHECK(left == 0);
         CHECK(!platform::exists(trash + platform::native("/photos/sub")));
     }
+    // A content scanned before, in another folder, is not looked at again: its analysis is taken
+    {
+        const std::string A = dir + platform::native("/A"), B = dir + platform::native("/B"), data2 = dir + platform::native("/data2");
+        fs::create_directories(A); fs::create_directories(B);
+        write_jpeg(A + platform::native("/one.jpg"), make_picture(1200, 900, 51), 90);
+        write_jpeg(A + platform::native("/two.jpg"), make_picture(1200, 900, 52), 90);
+        Library lib(data2);
+        ScanOptions oa; oa.roots = {A};
+        ScanReport ra = scan(lib, oa, nullptr);
+        CHECK(ra.analysed == 2 && ra.reused == 0);
+        fs::copy_file(A + platform::native("/one.jpg"), B + platform::native("/one again.jpg"));     // the same content, another folder
+        write_jpeg(B + platform::native("/three.jpg"), make_picture(1200, 900, 53), 90);             // new
+        ScanOptions ob; ob.roots = {B};
+        ScanReport rb = scan(lib, ob, nullptr);
+        CHECK(rb.analysed == 2);
+        CHECK(rb.reused == 1);
+        const json::Value all = lib.query(json::Value::object({{"sort", "path"}, {"limit", int64_t(10)}}));
+        json::Value one, again;
+        for (auto& f : all["files"].items()) {
+            if (f["rel"].str() == "one.jpg") one = f;
+            if (f["rel"].str() == "one again.jpg") again = f;
+        }
+        CHECK(again["width"].integer() == one["width"].integer() && again["thumb"].str() == one["thumb"].str());
+        CHECK(again["category"].str() == one["category"].str() && again["status"].str() == "ok");
+        CHECK(again.has("group") && again["group_kind"].str() == "exact");
+        // the same file with only a new modification time: hashed, nothing decoded
+        fs::last_write_time(A + platform::native("/two.jpg"), fs::last_write_time(A + platform::native("/two.jpg")) + std::chrono::hours(1));
+        ScanReport rc = scan(lib, oa, nullptr);
+        CHECK(rc.analysed == 1 && rc.reused == 1);
+        // --force: everything looked at again
+        oa.force = true;
+        ScanReport rd = scan(lib, oa, nullptr);
+        CHECK(rd.analysed == 2 && rd.reused == 0);
+    }
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);

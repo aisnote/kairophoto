@@ -16,7 +16,8 @@ constexpr int kPreviewLong = 1600;
 
 // Fills `f` from the file at f.path (f.root_id, f.rel, f.size, f.mtime already set). Never throws: a file that cannot be
 // read or decoded comes back with status "error" and the reason.
-void analyze(FileInfo& f, Library& lib, const Tools& tools);
+// reuse: a content the catalogue already holds takes that file's analysis (false: everything looked at again, --force)
+void analyze(FileInfo& f, Library& lib, const Tools& tools, bool reuse = true);
 
 // The preview of a catalogued file, made on first request (photos decoded whole, videos through ffmpeg).
 bool make_preview(const std::string& path, const std::string& ext, const std::string& kind, const std::string& out_path, const Tools& tools,

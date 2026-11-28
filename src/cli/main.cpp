@@ -121,7 +121,7 @@ int cmd_scan(int argc, char** argv) {
     if (!quiet) std::fprintf(stderr, "\n");
     Value v = Value::object({{"ok", !r.stopped}, {"stopped", r.stopped}, {"listed", r.listed}, {"unchanged", r.unchanged}, {"analysed", r.analysed},
                              {"photos", r.photos}, {"videos", r.videos}, {"errors", r.errors}, {"missing", r.missing}, {"groups", r.groups},
-                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}});
+                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}, {"reused", r.reused}});
     Value errs = Value::array();
     for (auto& e : r.error_samples) errs.push(Value::object({{"path", e.first}, {"error", e.second}}));
     v.set("error_samples", errs);
@@ -134,6 +134,7 @@ int cmd_scan(int argc, char** argv) {
              r.stopped ? "stopped after" : "scanned", (long long)r.listed, r.seconds, (long long)r.analysed, (long long)r.photos, (long long)r.videos,
              (long long)r.unchanged, (long long)r.errors, (long long)r.missing, r.groups);
     std::string text = t;
+    if (r.reused) text += "  " + std::to_string(r.reused) + " of them already in the catalogue (the same content elsewhere): its analysis taken, nothing decoded\n";
     for (auto& d : r.skipped_dirs) text += "  skipped (Lomorage's thumbnails, not photos): " + d + "\n";
     if (r.forgotten) text += "  " + std::to_string(r.forgotten) + " files of those folders taken out of the catalogue\n";
     for (size_t i = 0; i < r.error_samples.size() && i < 5; i++) text += "  error: " + r.error_samples[i].first + ": " + r.error_samples[i].second + "\n";
@@ -552,7 +553,7 @@ int cmd_doctor(int argc, char** argv) {
 
 struct Command { const char* name; const char* summary; const char* usage; };
 const Command kCommands[] = {
-    {"scan", "scan folders into the catalogue (only new and changed files; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--no-ai] [--quiet] [--json]"},
+    {"scan", "scan folders into the catalogue (only new and changed files; a content already catalogued, in any folder, is not looked at again; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--no-ai] [--quiet] [--json]"},
     {"status", "what the catalogue holds: counts, groups, flags, the trash folder", "kairophoto status [--json]"},
     {"ai", "look at the pictures with neural networks (faces, people, landscape, document, food, pet; search); scan does it too",
      "kairophoto ai [--threads N] [--device CPU|GPU|NPU|AUTO|CUDA] [--quiet] [--json]"},

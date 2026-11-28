@@ -172,7 +172,7 @@ bool video_frame(const std::string& path, double at, int long_side, const Tools&
     return poster(path, at, long_side, tools, img, error);
 }
 
-static void analyze_video(FileInfo& f, Library& lib, const Tools& tools) {
+static void analyze_video(FileInfo& f, Library& lib, const Tools& tools, bool reuse) {
     // a fingerprint, not the whole file: its size and 1 MB from its start, middle and end
     std::string all, part, err;
     for (uint64_t off : {uint64_t(0), f.size / 2, f.size > (1u << 20) ? f.size - (1u << 20) : 0}) {
@@ -182,6 +182,7 @@ static void analyze_video(FileInfo& f, Library& lib, const Tools& tools) {
     all += std::to_string(f.size);
     f.hash = "v" + hex128(XXH3_128bits(all.data(), all.size()));
     f.thumb = f.hash;
+    if (reuse && lib.reuse_analysis(f)) return;                           // scanned before (any folder): its analysis is taken
     if (tools.ffprobe.empty() || tools.ffmpeg.empty()) throw std::runtime_error("ffmpeg / ffprobe not found: videos are listed without their details");
     probe_video(f, tools);
     if (f.taken_text.empty()) when_from_mtime(f);
@@ -194,11 +195,12 @@ static void analyze_video(FileInfo& f, Library& lib, const Tools& tools) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- photos
-static void analyze_photo(FileInfo& f, Library& lib, const Tools& tools) {
+static void analyze_photo(FileInfo& f, Library& lib, const Tools& tools, bool reuse) {
     std::string bytes, err;
     if (!platform::read_file(f.path, bytes, err)) throw std::runtime_error(err);
     f.hash = hex128(XXH3_128bits(bytes.data(), bytes.size()));
     f.thumb = f.hash;
+    if (reuse && lib.reuse_analysis(f)) return;                           // scanned before (any folder): its analysis is taken
     Decoded d;
     if (is_photo_ext(f.ext)) {
         if (!decode_small(f.ext, bytes, kThumbLong, d, err)) {
@@ -225,11 +227,11 @@ static void analyze_photo(FileInfo& f, Library& lib, const Tools& tools) {
     if (!write_thumb(lib, f.thumb, d.img, err)) throw std::runtime_error("cannot write the thumbnail: " + err);
 }
 
-void analyze(FileInfo& f, Library& lib, const Tools& tools) {
+void analyze(FileInfo& f, Library& lib, const Tools& tools, bool reuse) {
     try {
         f.status = "ok";
         f.error.clear();
-        if (f.kind == "video") analyze_video(f, lib, tools); else analyze_photo(f, lib, tools);
+        if (f.kind == "video") analyze_video(f, lib, tools, reuse); else analyze_photo(f, lib, tools, reuse);
     } catch (const std::exception& e) {
         f.status = "error";
         f.error = e.what();

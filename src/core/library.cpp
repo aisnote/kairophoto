@@ -145,6 +145,22 @@ void Library::save(const std::vector<FileInfo>& batch) {
     if (batch.empty()) return;
     std::lock_guard<std::mutex> l(mu_);
     Transaction t(*db_);
+    // the AI results of the files taken from (see below), read first
+    // place: NULL is "not worked out yet", '' is "nowhere near a town": kept as it is
+    struct AiCopy { std::string pkey, emb, labels, place, place_en, country; int64_t ai_version = 0, faces = 0, face_version = 0; double face_area = 0;
+                    bool place_null = true; };
+    std::vector<AiCopy> reused;
+    {
+        auto r = db_->prepare("SELECT emb, ai_labels, ai_version, faces, face_area, place, place_en, country, face_version FROM files WHERE id=? AND ai_version IS NOT NULL");
+        for (auto& f : batch) {
+            if (!f.reused_from || f.status != "ok") continue;
+            r.bind(1, f.reused_from);
+            if (r.step())
+                reused.push_back(AiCopy{platform::key_of(f.path), r.blob(0), r.text(1), r.text(5), r.text(6), r.text(7), r.i64(2), r.i64(3),
+                                        r.null(8) ? 0 : r.i64(8), r.f64(4), r.null(5)});
+            r.reset();
+        }
+    }
     auto s = db_->prepare(R"SQL(
 INSERT INTO files(root_id,path,pkey,rel,ext,kind,size,mtime,hash,width,height,duration,taken,taken_text,lat,lon,make,model,lens,software,
                   phash,dhash,sharpness,brightness,dark_frac,bright_frac,flags,category,thumb,status,error,version,seen_ms,scanned_ms,created)
@@ -172,8 +188,54 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
         if (f.created > 0) s.bind(i++, f.created); else s.bind_null(i++);
         s.run();
     }
+    // the files whose content was already here: the AI's results too (picture description, labels, faces counted, place),
+    // so the AI pass and the face pass have nothing to do for them. Their faces are not copied: a person's pictures stay
+    // the distinct ones. Applied after the rows above, read before them (the file taken from may be the same row, which
+    // the row above has just emptied of them: the same file with a new modification time).
+    auto ai = db_->prepare(R"SQL(
+UPDATE files SET emb=?, ai_labels=?, ai_version=?, faces=?, face_area=?, place=?, place_en=?, country=?, face_version=? WHERE pkey=?
+)SQL");
+    for (size_t k = 0; k < reused.size(); k++) {
+        const AiCopy& a = reused[k];
+        if (a.pkey.empty()) continue;
+        a.emb.empty() ? ai.bind_null(1) : ai.bind_blob(1, a.emb);
+        ai.bind(2, a.labels); ai.bind(3, a.ai_version); ai.bind(4, a.faces); ai.bind(5, a.face_area);
+        if (a.place_null) { ai.bind_null(6); ai.bind_null(7); ai.bind_null(8); } else { ai.bind(6, a.place); ai.bind(7, a.place_en); ai.bind(8, a.country); }
+        a.face_version ? ai.bind(9, a.face_version) : ai.bind_null(9);
+        ai.bind(10, a.pkey);
+        ai.run();
+    }
     t.commit();
     emb_gen_++;
+}
+
+bool Library::reuse_analysis(FileInfo& f) {
+    if (f.hash.empty()) return false;
+    std::lock_guard<std::mutex> l(mu_);
+    // the file kept (ok) before one in the trash; this version's analysis only
+    auto s = db_->prepare(R"SQL(
+SELECT id, width, height, duration, taken, taken_text, lat, lon, make, model, lens, software, phash, dhash, sharpness, brightness,
+       dark_frac, bright_frac, flags, category, thumb
+FROM files WHERE hash=? AND size=? AND status IN ('ok','trashed') AND version=? AND thumb<>''
+ORDER BY status='ok' DESC, id LIMIT 1
+)SQL");
+    s.bind(1, f.hash).bind(2, int64_t(f.size)).bind(3, kAnalysisVersion);
+    if (!s.step()) return false;
+    const std::string thumb = s.text(20);
+    if (!platform::exists(thumb_path(thumb))) return false;             // its thumbnail is gone: analysed again
+    int c = 0;
+    f.reused_from = s.i64(c++);
+    f.width = int(s.i64(c++)); f.height = int(s.i64(c++)); f.duration = s.f64(c++);
+    f.taken = s.i64(c++); f.taken_text = s.text(c++);
+    f.has_gps = !s.null(c); f.lat = s.f64(c++); f.lon = s.f64(c++);
+    f.make = s.text(c++); f.model = s.text(c++); f.lens = s.text(c++); f.software = s.text(c++);
+    f.phash = uint64_t(s.i64(c++)); f.dhash = uint64_t(s.i64(c++));
+    f.sharpness = s.f64(c++); f.brightness = s.f64(c++); f.dark_frac = s.f64(c++); f.bright_frac = s.f64(c++);
+    f.flags = uint32_t(s.i64(c++)); f.category = s.text(c++);
+    f.thumb = thumb;
+    f.status = "ok";
+    f.error.clear();
+    return true;
 }
 
 std::vector<AiTodo> Library::ai_todo() {

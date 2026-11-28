@@ -112,7 +112,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
             const size_t k = next++;
             if (k >= list.size()) break;
             FileInfo f = std::move(todo[list[k]]);
-            analyze(f, lib, tools);
+            analyze(f, lib, tools, !opt.force);
             std::lock_guard<std::mutex> l(mu);
             done.push_back(std::move(f));
             cv.notify_one();
@@ -130,6 +130,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     auto flush = [&] {
         for (auto& f : batch) {
             rep.analysed++;
+            if (f.reused_from && f.status == "ok") rep.reused++;
             if (f.status != "ok") { rep.errors++; if (rep.error_samples.size() < 20) rep.error_samples.push_back({f.path, f.error}); }
             else if (f.kind == "video") rep.videos++; else rep.photos++;
         }

@@ -48,7 +48,7 @@ anywhere else: say so plainly before asking.
 
 | command | what it returns (`--json`) |
 |---|---|
-| `scan <folder>...` | `{ok, listed, unchanged, analysed, photos, videos, errors, missing, groups, seconds, error_samples[]}`; only new or changed files are analysed |
+| `scan <folder>...` | `{ok, listed, unchanged, analysed, reused, photos, videos, errors, missing, groups, seconds, error_samples[]}`; only new or changed files are analysed, and of those a content the catalogue already holds (in any folder) is only hashed: its analysis is taken (`reused`) |
 | `status` | counts: `all, photos, videos, suggest_delete, in_groups, errors, missing, trashed` (each `{count, bytes}`), `categories{}`, `flags{}`, `groups{exact, similar}`, `months[]`, `trash_dir`, `roots[]` |
 | `query [filters]` | `{total, bytes, offset, files[]}` |
 | `dupes [--kind exact\|similar]` | `{groups, bytes_to_free, list[{group, kind, count, best, files[ids]}]}` |

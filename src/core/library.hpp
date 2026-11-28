@@ -67,6 +67,7 @@ struct FileInfo {
     std::string category;                             // screenshot, selfie, saved (no camera), photo, video (people, landscape, document later)
     std::string thumb;                                // key of the thumbnail (the content hash)
     std::string status = "ok", error;                 // ok | error
+    int64_t reused_from = 0;                          // its content was already in the catalogue: that file's analysis was taken
 };
 
 // What the AI pass finds out about a file.
@@ -118,6 +119,10 @@ class Library {
     void set_created(const std::vector<std::pair<int64_t, int64_t>>& id_created);
 
     void save(const std::vector<FileInfo>& batch);          // one transaction
+    // A file whose content (hash and size) the catalogue already holds, analysed by this version: that file's analysis is
+    // taken (picture details, features, flags, thumbnail) and true returned; save() then takes its AI results too. The
+    // content is read once (for the hash); nothing is decoded or looked at again. False: analyse it.
+    bool reuse_analysis(FileInfo& f);
     std::vector<AiTodo> ai_todo();                          // files the AI pass has not looked at (or did so with an older version)
     void save_ai(const std::vector<AiInfo>& batch);
     int64_t ai_done();                                      // files with an embedding
