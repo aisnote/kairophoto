@@ -71,7 +71,9 @@ int serve(Library& lib, const ServeOptions& opt) {
     std::mutex preview_mu;
     std::map<std::string, std::shared_ptr<std::mutex>> preview_locks;
 
-    auto authed = [&](const httplib::Request& req) { return same_secret(cookie_value(req, "kp"), token) || same_secret(req.get_param_value("t"), token); };
+    auto authed = [&](const httplib::Request& req) {
+        return opt.no_token || same_secret(cookie_value(req, "kp"), token) || same_secret(req.get_param_value("t"), token);
+    };
     svr.set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
         if (req.path == "/" && same_secret(req.get_param_value("t"), token)) {     // the address printed at start: remember it, then a clean URL
             res.set_header("Set-Cookie", "kp=" + token + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict");
@@ -235,9 +237,11 @@ int serve(Library& lib, const ServeOptions& opt) {
     // the tiny pictures still missing, made in the background (some minutes for 100 000 files, once)
     std::atomic<bool> stop_tinies{false};
     std::thread tinies([&] { lib.make_tinies(&stop_tinies); });
-    std::printf("KairoPhoto: the catalogue at %s\nopen one of these in a browser on this network (the link carries the access token):\n", lib.data().c_str());
-    std::printf("  http://127.0.0.1:%d/?t=%s\n", opt.port, token.c_str());
-    if (opt.host == "0.0.0.0") for (auto& a : platform::lan_addresses()) std::printf("  http://%s:%d/?t=%s\n", a.c_str(), opt.port, token.c_str());
+    const std::string q = opt.no_token ? "" : "?t=" + token;
+    std::printf("KairoPhoto: the catalogue at %s\nopen one of these in a browser on this network (%s):\n", lib.data().c_str(),
+                opt.no_token ? "no access token: anyone on this network can open it" : "the link carries the access token");
+    std::printf("  http://127.0.0.1:%d/%s\n", opt.port, q.c_str());
+    if (opt.host == "0.0.0.0") for (auto& a : platform::lan_addresses()) std::printf("  http://%s:%d/%s\n", a.c_str(), opt.port, q.c_str());
     std::printf("Ctrl+C stops it.\n");
     std::fflush(stdout);
     const bool listened = svr.listen(opt.host, opt.port);

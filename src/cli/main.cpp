@@ -500,9 +500,10 @@ int cmd_config(int argc, char** argv) {
 }
 
 int cmd_serve(int argc, char** argv) {
-    Args a = parse(argc, argv, {"port", "host"}, {});
+    Args a = parse(argc, argv, {"port", "host"}, {"no-token"});
     Library lib = open_library(a);
     ServeOptions o;
+    o.no_token = a.has("no-token");
     o.port = int(a.num("port", 8642));
     o.host = a.get("host", "0.0.0.0");
     return serve(lib, o);
@@ -573,7 +574,8 @@ const Command kCommands[] = {
     {"empty-trash", "delete what is in the trash for good: copies of files still kept (each checked), or --all",
      "kairophoto empty-trash [--all] [--dry-run] [--yes] [--json]"},
     {"config", "settings: the trash folder, the AI's device", "kairophoto config trash <folder> | config device CPU|GPU|NPU|AUTO|CUDA|default | config show [--json]"},
-    {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0]"},
+    {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0] [--no-token]\n"
+              "  --no-token: no access token in the address; anyone on this network can open the page and move files to the trash"},
     {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
 };
 

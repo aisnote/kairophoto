@@ -13,6 +13,7 @@ kairophoto config trash D:\PhotoTrash        # 先设置回收站目录（删除
 kairophoto scan D:\Photos E:\Phone            # 扫描（之后再扫只处理新增和改动的文件；Ctrl+C 可中断，下次接着扫）
 kairophoto status                             # 数量、分组、各类标记
 kairophoto serve                              # 启动网页，打印带访问令牌的地址，在内网任意设备打开
+kairophoto serve --no-token                   # 地址不带令牌（家里的网络）：同一网络里谁都能打开、能移到回收站
 kairophoto dupes                              # 重复和相似组，每组推荐保留哪张
 kairophoto query --suggest                    # 建议删除的文件及理由
 kairophoto explain 123                        # 某个文件为什么被这样分类

@@ -66,7 +66,7 @@ anywhere else: say so plainly before asking.
 | `people name <id> <name>` / `people merge <id> <into>` / `people hide\|show <id>` / `people not <face-id>` | `{ok}`; merges and "not this person" are kept by later sorting |
 | `events [--min 3]` | `{events, list[{event, start, end, count, photos, videos, cover, place?, places[]}]}`: pictures taken close together (6 h gaps; 2 h when the place changes) |
 | `places [--limit 100]` | `{with_gps, unnamed, list[{place, place_en, country, count}]}` |
-| `serve [--port 8642]` | not JSON: runs the web page and prints its addresses (with the access token) |
+| `serve [--port 8642] [--no-token]` | not JSON: runs the web page and prints its addresses (with the access token; `--no-token`: plain addresses, anyone on the network can open the page) |
 
 `query` filters: `--category photo|video|screenshot|selfie|people|landscape|document|food|pet|saved`, `--kind photo|video`,
 `--flag screenshot|selfie|blurry|dark|overexposed|tiny|short_video|no_date|no_camera|people|landscape|document|food|pet`, `--suggest` (suggested for
