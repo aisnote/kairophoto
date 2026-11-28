@@ -18,6 +18,8 @@ class Places;
 constexpr int kAnalysisVersion = 3;
 // Raised when the AI analysis changes (models, labels): files are looked at again by the next `ai` pass.
 constexpr int kAiVersion = 3;
+// Raised when places are named differently (2: a US place with its state): every place is named again, once.
+constexpr int kPlacesVersion = 2;
 
 enum Flag : uint32_t {
     kScreenshot = 1u << 0,

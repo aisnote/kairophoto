@@ -11,7 +11,7 @@ namespace kp {
 struct Place {
     std::string name, zh, state, cc, country, country_zh;
     double km = 0;
-    std::string label() const;           // "普莱森顿 · 美国" (Chinese names where there are some)
+    std::string label() const;           // "普莱森顿 · 加利福尼亚州 · 美国" (Chinese names where there are some; a US state too)
     std::string label_en() const;        // "Pleasanton, California, United States"
 };
 

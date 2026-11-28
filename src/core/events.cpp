@@ -13,12 +13,19 @@ namespace kp {
 using json::Value;
 
 void Library::assign_places_unlocked() {
+    // places named by an older version: named again (only once the table of places is there to name them)
+    const bool renaming = setting_unlocked("places_version") != std::to_string(kPlacesVersion);
     std::vector<std::tuple<int64_t, double, double>> todo;
     {
-        auto s = db_->prepare("SELECT id, lat, lon FROM files WHERE lat IS NOT NULL AND place IS NULL");
+        auto s = db_->prepare(renaming ? "SELECT id, lat, lon FROM files WHERE lat IS NOT NULL"
+                                       : "SELECT id, lat, lon FROM files WHERE lat IS NOT NULL AND place IS NULL");
         while (s.step()) todo.emplace_back(s.i64(0), s.f64(1), s.f64(2));
     }
-    if (todo.empty()) return;
+    if (todo.empty()) {
+        if (renaming) db_->prepare("INSERT INTO meta(key,value) VALUES('places_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                          .bind(1, std::to_string(kPlacesVersion)).run();
+        return;
+    }
     if (!places_tried_) {
         places_tried_ = true;
         const std::string path = find_places(data_);
@@ -40,6 +47,8 @@ void Library::assign_places_unlocked() {
         u.bind(4, id);
         u.run();
     }
+    if (renaming) db_->prepare("INSERT INTO meta(key,value) VALUES('places_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                      .bind(1, std::to_string(kPlacesVersion)).run();
     t.commit();
 }
 

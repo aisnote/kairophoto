@@ -15,6 +15,7 @@
 #include "core/features.hpp"
 #include "core/image.hpp"
 #include "core/library.hpp"
+#include "core/places.hpp"
 #include "core/scan.hpp"
 #include "platform/platform.hpp"
 
@@ -214,6 +215,16 @@ int main(int argc, char** argv) {
         Image o = orient(a, 6);
         CHECK(o.w == 600 && o.h == 800);
         CHECK(std::memcmp(&o.rgb[(0 * 600 + 599) * 3], &a.rgb[0], 3) == 0);   // turned 90 clockwise: the top-left corner goes top-right
+    }
+    // place names: a US place with its state (in Chinese), elsewhere town and country as before
+    {
+        Place us; us.name = "Pismo Beach"; us.zh = "皮斯摩海滩"; us.state = "California"; us.cc = "US"; us.country = "United States"; us.country_zh = "美国";
+        CHECK(us.label() == "皮斯摩海滩 · 加利福尼亚州 · 美国");
+        CHECK(us.label_en() == "Pismo Beach, California, United States");
+        Place cn; cn.name = "Hangzhou"; cn.zh = "杭州"; cn.state = "Zhejiang"; cn.cc = "CN"; cn.country = "China"; cn.country_zh = "中国";
+        CHECK(cn.label() == "杭州 · 中国");
+        Place dc; dc.name = "Washington"; dc.zh = "华盛顿"; dc.state = "District of Columbia"; dc.cc = "US"; dc.country_zh = "美国";
+        CHECK(dc.label() == "华盛顿 · 华盛顿特区 · 美国");
     }
     const std::string dir = (fs::temp_directory_path() / ("kp_test_" + platform::random_token(4))).string();
     const std::string photos = dir + platform::native("/photos"), data = dir + platform::native("/data"), trash = dir + platform::native("/trash");

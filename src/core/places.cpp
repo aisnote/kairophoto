@@ -3,14 +3,41 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 #include "ai/vision.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
 
+// The states of the United States in Chinese (the table of places has their English names only): a US place is named
+// with its state, "皮斯摩海滩 · 加利福尼亚州 · 美国", as a town's name alone often says little there.
+static const char* us_state_zh(const std::string& s) {
+    static const std::unordered_map<std::string, const char*> m = {
+        {"Alabama", "阿拉巴马州"}, {"Alaska", "阿拉斯加州"}, {"Arizona", "亚利桑那州"}, {"Arkansas", "阿肯色州"},
+        {"California", "加利福尼亚州"}, {"Colorado", "科罗拉多州"}, {"Connecticut", "康涅狄格州"}, {"Delaware", "特拉华州"},
+        {"District of Columbia", "华盛顿特区"}, {"Florida", "佛罗里达州"}, {"Georgia", "佐治亚州"}, {"Hawaii", "夏威夷州"},
+        {"Idaho", "爱达荷州"}, {"Illinois", "伊利诺伊州"}, {"Indiana", "印第安纳州"}, {"Iowa", "艾奥瓦州"},
+        {"Kansas", "堪萨斯州"}, {"Kentucky", "肯塔基州"}, {"Louisiana", "路易斯安那州"}, {"Maine", "缅因州"},
+        {"Maryland", "马里兰州"}, {"Massachusetts", "马萨诸塞州"}, {"Michigan", "密歇根州"}, {"Minnesota", "明尼苏达州"},
+        {"Mississippi", "密西西比州"}, {"Missouri", "密苏里州"}, {"Montana", "蒙大拿州"}, {"Nebraska", "内布拉斯加州"},
+        {"Nevada", "内华达州"}, {"New Hampshire", "新罕布什尔州"}, {"New Jersey", "新泽西州"}, {"New Mexico", "新墨西哥州"},
+        {"New York", "纽约州"}, {"North Carolina", "北卡罗来纳州"}, {"North Dakota", "北达科他州"}, {"Ohio", "俄亥俄州"},
+        {"Oklahoma", "俄克拉何马州"}, {"Oregon", "俄勒冈州"}, {"Pennsylvania", "宾夕法尼亚州"}, {"Rhode Island", "罗得岛州"},
+        {"South Carolina", "南卡罗来纳州"}, {"South Dakota", "南达科他州"}, {"Tennessee", "田纳西州"}, {"Texas", "得克萨斯州"},
+        {"Utah", "犹他州"}, {"Vermont", "佛蒙特州"}, {"Virginia", "弗吉尼亚州"}, {"Washington", "华盛顿州"},
+        {"West Virginia", "西弗吉尼亚州"}, {"Wisconsin", "威斯康星州"}, {"Wyoming", "怀俄明州"}};
+    auto it = m.find(s);
+    return it == m.end() ? nullptr : it->second;
+}
+
 std::string Place::label() const {
     const std::string town = zh.empty() ? name : zh, land = country_zh.empty() ? country : country_zh;
-    return land.empty() ? town : town + " · " + land;
+    std::string s = town;
+    if (cc == "US" && !state.empty()) {
+        const char* st = us_state_zh(state);
+        s += std::string(" · ") + (st ? st : state.c_str());
+    }
+    return land.empty() ? s : s + " · " + land;
 }
 std::string Place::label_en() const {
     std::string s = name;
