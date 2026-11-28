@@ -98,6 +98,16 @@ main { padding:12px 16px 60px; }
 .places { display:flex; flex-wrap:wrap; gap:8px; }
 #crumb { display:none; margin-top:8px; color:var(--dim); }
 #crumb.show { display:flex; }
+/* a clean-up running in the server: on every view, at the top */
+#jobrow { display:none; margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--panel); border:1px solid var(--line); gap:10px; flex-wrap:nowrap; }
+#jobrow.show { display:flex; }
+#jobrow .jobtext { flex:1; min-width:0; font-size:13px; color:var(--dim); }
+#jobrow .jobtext b { color:var(--text); font-weight:600; }
+#jobrow .jobbar { display:none; }
+#jobrow button { flex:none; padding:6px 14px; }
+#jobrow { position:relative; overflow:hidden; }
+#jobrow .jobbar { display:block; position:absolute; left:0; right:0; bottom:0; height:3px; background:transparent; }
+#jobrow .jobbar i { display:block; height:100%; background:var(--acc); }
 #side a { color:var(--acc); text-decoration:none; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
 #vbar { display:none; }
@@ -175,6 +185,7 @@ main { padding:12px 16px 60px; }
   <div class="row chips" id="chips"></div>
   </div>
   <div class="row" id="crumb"></div>
+  <div class="row" id="jobrow"></div>
   <div class="row" id="bar">
     <span id="selinfo"></span>
     <button id="selall">全选已加载</button>
@@ -850,22 +861,26 @@ function leftList(skipped) {
   return `<ul>${skipped.slice(0, 8).map(x => `<li>${esc(String(x.path || "").split(/[\\/]/).pop())}${T("：", ": ")}${esc(whyLeft(x.error))}</li>`).join("")}` +
     (skipped.length > 8 ? `<li>${T(`还有 ${skipped.length - 8} 个`, `and ${skipped.length - 8} more`)}</li>` : "") + `</ul>`;
 }
-let cleaning = false;
+// The server runs these clean-ups by itself (/api/job): the page starts one, then only asks how it goes, every 2 s,
+// and shows it at the top of every view. Closing or reloading the page, or the phone going to sleep, changes nothing.
+let job = null, jobTimer = 0;
+const jobRunning = () => !!(job && job.running);
 async function renderActions() {
   const a = $("actions");
   a.innerHTML = "";
   const copiesView = ["exact", "similar", "suggest"].includes(view.key);
   if (!stats || !stats.trash_dir || (!copiesView && view.key !== "trashed")) return;
+  const busy = jobRunning() ? ` disabled title="${T("后台正在进行，见页面顶部", "Running in the background: see the top of the page")}"` : "";
   try {
     if (copiesView) {
       const p = await api("/api/trash-copies", { dry_run:true });
       if (!p.files) return;
       a.innerHTML = `<p>${T(`共有 <b>${p.files}</b> 个多余的完全相同副本（${p.groups} 组），可释放 <b>${gb(p.bytes)}</b>。`,
                             `<b>${p.files}</b> extra exact copies (${p.groups} sets), <b>${gb(p.bytes)}</b> to free.`)}</p>` +
-        `<p class="dim">${T("每组保留最早存进硬盘的那张（原件），不管它在哪个文件夹；之后才出现的都算副本。移动前逐个读出文件、逐字节和保留的那张比较：只有内容完全一样、而且确实是另一个文件的才移到回收站，有任何疑问的都不动。在“回收站”里可以恢复。",
-                            "Of each set, the file written to the disk first (the original) stays, whatever folder it is in; the ones that came later are its copies. Before anything moves, each file is read and compared byte for byte with the one kept: only a true second copy moves to the trash, anything in doubt stays. The trash can bring them back.")}</p>` +
-        `<div class="row"><button class="danger" id="docopies">${T("一键把多余副本移到回收站", "Move all extra copies to the trash")}</button></div>`;
-      $("docopies").onclick = () => runCopies(p);
+        `<p class="dim">${T("每组保留最早存进硬盘的那张（原件），不管它在哪个文件夹；之后才出现的都算副本。移动前逐个读出文件、逐字节和保留的那张比较：只有内容完全一样、而且确实是另一个文件的才移到回收站，有任何疑问的都不动。在“回收站”里可以恢复。由电脑在后台完成，关掉这个页面也会继续。",
+                            "Of each set, the file written to the disk first (the original) stays, whatever folder it is in; the ones that came later are its copies. Before anything moves, each file is read and compared byte for byte with the one kept: only a true second copy moves to the trash, anything in doubt stays. The trash can bring them back. The computer does it in the background: it goes on if you close this page.")}</p>` +
+        `<div class="row"><button class="danger" id="docopies"${busy}>${T("一键把多余副本移到回收站", "Move all extra copies to the trash")}</button></div>`;
+      $("docopies").onclick = () => startCopies(p);
     } else {
       const p = await api("/api/empty-trash", { dry_run:true });
       if (!p.files) { a.innerHTML = `<p class="dim">${T("回收站是空的。", "The trash is empty.")}</p>`; return; }
@@ -873,60 +888,100 @@ async function renderActions() {
                             `The trash holds <b>${p.files}</b> files, ${gb(p.bytes)}. <b>${p.copies}</b> of them (${gb(p.copies_bytes)}) are exact copies of a file still kept outside it.`)}</p>` +
         `<p class="dim">${T("清空是永久删除，不能恢复。“清空重复副本”只删除回收站外还有完全相同文件的那些：删除前再逐字节核对一次，原件不在了或内容不同的都会留下。",
                             "Emptying deletes for good: nothing brings the files back. \"Empty the copies\" deletes only those of which an identical file is still kept outside the trash; each is compared byte for byte again first, and stays if the original is gone or differs.")}</p>` +
-        `<div class="row">${p.copies ? `<button class="danger" id="emptycopies">${T(`清空重复副本（${p.copies} 个）`, `Empty the copies (${p.copies})`)}</button>` : ""}` +
-        `<button id="emptyall">${T(`全部清空（${p.files} 个）…`, `Empty everything (${p.files})…`)}</button></div>`;
-      if ($("emptycopies")) $("emptycopies").onclick = () => runEmpty(false, p);
-      $("emptyall").onclick = () => runEmpty(true, p);
+        `<div class="row">${p.copies ? `<button class="danger" id="emptycopies"${busy}>${T(`清空重复副本（${p.copies} 个）`, `Empty the copies (${p.copies})`)}</button>` : ""}` +
+        `<button id="emptyall"${busy}>${T(`全部清空（${p.files} 个）…`, `Empty everything (${p.files})…`)}</button></div>`;
+      if ($("emptycopies")) $("emptycopies").onclick = () => startEmpty(false, p);
+      $("emptyall").onclick = () => startEmpty(true, p);
     }
   } catch (e) { a.innerHTML = `<p class="dim">${T("出错了：", "Failed: ")}${esc(e.message)}</p>`; }
 }
-// calls `path` until the server says it is done; `show` hears the running totals
-async function stepAll(path, body, show) {
-  const sum = { checked:0, moved:0, moved_bytes:0, deleted:0, deleted_bytes:0, skipped:[] };
-  let after = 0;
-  do {
-    const r = await api(path, { ...body, after });
-    for (const k of ["checked", "moved", "moved_bytes", "deleted", "deleted_bytes"]) sum[k] += r[k] || 0;
-    sum.skipped.push(...(r.skipped || []));
-    after = r.next;
-    show(sum);
-  } while (after);
-  return sum;
+function minutesText(ms) {
+  const m = Math.round(ms / 60000);
+  return m < 1 ? T("不到 1 分钟", "under a minute") : m < 60 ? T(`约 ${m} 分钟`, `about ${m} min`) : T(`约 ${Math.floor(m / 60)} 小时 ${m % 60} 分`, `about ${Math.floor(m / 60)} h ${m % 60} min`);
 }
-async function afterCleaning(text, skipped) {
+// the job's line at the top of the page
+function showJob() {
+  const r = $("jobrow");
+  if (!jobRunning()) { r.classList.remove("show"); r.innerHTML = ""; return; }
+  showJobLine();
+}
+function jobResultText(j) {
+  const copies = j.kind === "copies";
+  const head = j.error ? T("出错停下了：", "Stopped by an error: ") + j.error + T("。", ". ") : j.stopped ? T("已停止。", "Stopped. ") : "";
+  return head + (copies ? T(`已把 ${j.done} 个副本移到回收站（${gb(j.done_bytes)}）`, `${j.done} copies moved to the trash (${gb(j.done_bytes)})`)
+                        : T(`已永久删除 ${j.done} 个文件（${gb(j.done_bytes)}）`, `${j.done} files deleted for good (${gb(j.done_bytes)})`)) +
+    (j.skipped.length ? (copies ? T(`，${j.skipped.length} 个没有动`, `; ${j.skipped.length} left where they are`)
+                                : T(`，${j.skipped.length} 个留在回收站`, `; ${j.skipped.length} stay in the trash`)) : "");
+}
+// a job that ended while the page was closed: its result, once, at the top
+function showLastJob(j) {
+  const r = $("jobrow");
+  const at = new Date(j.finished_ms), hm = String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
+  r.innerHTML = `<div class="jobtext"><b>${T(`上次的后台清理 ${hm} 结束`, `The background clean-up ended at ${hm}`)}</b><br>${esc(jobResultText(j))}</div>` +
+    `<button id="jobclose">${T("知道了", "OK")}</button>`;
+  r.classList.add("show");
+  $("jobclose").onclick = () => { r.classList.remove("show"); r.innerHTML = ""; };
+}
+function showJobLine() {
+  const r = $("jobrow");
+  const what = job.kind === "copies" ? T("后台正在把多余副本移到回收站", "Moving the extra copies to the trash in the background")
+                                     : T("后台正在永久删除回收站里的文件", "Deleting files in the trash for good, in the background");
+  const pct = job.total ? Math.min(100, Math.floor(job.checked * 100 / job.total)) : 0;
+  const spent = Date.now() - job.started_ms;
+  const left = job.checked > 5 ? spent / job.checked * (job.total - job.checked) : 0;
+  const doneText = job.kind === "copies" ? T(`已移 ${job.done}`, `${job.done} moved`) : T(`已删 ${job.done}`, `${job.done} deleted`);
+  r.innerHTML = `<div class="jobtext"><b>${what}</b><br>${pct}% · ${T("已核对", "checked")} ${job.checked} / ${job.total} · ${doneText}${T("（", " (")}${gb(job.done_bytes)}${T("）", ")")}` +
+    (left ? ` · ${T("还要", "")}${minutesText(left)}${T("", " left")}` : "") + `</div>` +
+    `<div class="jobbar"><i style="width:${pct}%"></i></div>` +
+    `<button id="jobstop"${job.stop_asked ? " disabled" : ""}>${job.stop_asked ? T("停止中…", "Stopping…") : T("停止", "Stop")}</button>`;
+  r.classList.add("show");
+  $("jobstop").onclick = async () => {
+    if (!confirm(T("停止吗？已经移走的留在回收站，其余的不动；以后再点一次会从剩下的接着做。", "Stop? What has moved stays in the trash, the rest stays where it is; starting again later goes on with what is left."))) return;
+    job.stop_asked = true; showJob();
+    try { await api("/api/job/stop", {}); } catch (e) {}
+  };
+}
+async function pollJob() {
+  clearTimeout(jobTimer);
+  let j;
+  try { j = await api("/api/job"); } catch (e) { jobTimer = setTimeout(pollJob, 5000); return; }
+  const was = jobRunning(), stopAsked = job && job.stop_asked, first = job === null;
+  job = j;
+  if (stopAsked && j.running) job.stop_asked = true;
+  if (first && !j.running && j.kind && j.finished_ms && Date.now() - j.finished_ms < 6 * 3600 * 1000) { showLastJob(j); return; }
+  showJob();
+  if (j.running) { jobTimer = setTimeout(pollJob, 2000); if (!was) await renderActions(); return; }
+  if (was) await jobFinished();
+}
+async function jobFinished() {
+  const text = jobResultText(job) + (job.skipped.length ? T("：", ":") : "");
   toast(text);
-  cleaning = false;
   await loadStats(); await reload();
-  $("actions").insertAdjacentHTML("afterbegin", `<p>${esc(text)}</p>${leftList(skipped)}`);
+  $("actions").insertAdjacentHTML("afterbegin", `<p>${esc(text)}</p>${leftList(job.skipped)}`);
 }
-async function runCopies(p) {
-  if (cleaning) return;
-  if (!confirm(T(`把 ${p.files} 个多余副本（${gb(p.bytes)}）移到回收站？\n${stats.trash_dir}\n\n每组保留最早存进硬盘的那张；每个文件先逐字节核对，和保留的那张完全一样才移动。可以在“回收站”里恢复。`,
-                 `Move ${p.files} extra copies (${gb(p.bytes)}) to the trash?\n${stats.trash_dir}\n\nThe file of each set written to the disk first stays; each other one is first compared byte for byte with it and moves only if identical. "Trash" brings them back.`))) return;
-  cleaning = true;
-  const b = $("docopies"); b.disabled = true;
+async function startJob(body) {
   try {
-    const s = await stepAll("/api/trash-copies", {}, s => { b.textContent = T(`核对中… ${s.checked} / ${p.files}，已移 ${s.moved}`, `Checking… ${s.checked} of ${p.files}, ${s.moved} moved`); });
-    await afterCleaning(T(`已把 ${s.moved} 个副本移到回收站（${gb(s.moved_bytes)}）`, `${s.moved} copies moved to the trash (${gb(s.moved_bytes)})`) +
-      (s.skipped.length ? T(`，${s.skipped.length} 个没有动：`, `; ${s.skipped.length} left where they are:`) : ""), s.skipped);
-  } catch (e) { cleaning = false; b.disabled = false; toast(T("失败：", "Failed: ") + e.message); }
+    job = await api("/api/job", body);
+    showJob(); await renderActions();
+    jobTimer = setTimeout(pollJob, 1500);
+  } catch (e) { toast(T("没能开始：", "Could not start: ") + e.message); pollJob(); }
 }
-async function runEmpty(all, p) {
-  if (cleaning) return;
+function startCopies(p) {
+  if (jobRunning()) return;
+  if (!confirm(T(`把 ${p.files} 个多余副本（${gb(p.bytes)}）移到回收站？\n${stats.trash_dir}\n\n每组保留最早存进硬盘的那张；每个文件先逐字节核对，和保留的那张完全一样才移动。可以在“回收站”里恢复。\n\n由电脑在后台完成，关掉这个页面也会继续，进度显示在页面顶部。`,
+                 `Move ${p.files} extra copies (${gb(p.bytes)}) to the trash?\n${stats.trash_dir}\n\nThe file of each set written to the disk first stays; each other one is first compared byte for byte with it and moves only if identical. "Trash" brings them back.\n\nThe computer does it in the background; it goes on if you close this page. The progress shows at the top of the page.`))) return;
+  startJob({ kind:"copies" });
+}
+function startEmpty(all, p) {
+  if (jobRunning()) return;
   const n = all ? p.files : p.copies, bytes = all ? p.bytes : p.copies_bytes, others = p.files - p.copies;
   if (!confirm(T(`永久删除回收站里的 ${n} 个文件（${gb(bytes)}）？删除后不能恢复。`, `Delete ${n} files (${gb(bytes)}) in the trash for good? This cannot be undone.`) +
                (all ? "" : T("\n\n只删除回收站外还有完全相同文件的副本，每个删除前再逐字节核对。", "\n\nOnly copies of a file still kept outside the trash, each compared byte for byte again first.")))) return;
   if (all && others > 0 && !confirm(T(`其中 ${others} 个不是副本：别处没有和它们一样的文件，删除后就再也找不回了。\n\n确定全部删除？`,
                                       `${others} of them are not copies: no identical file is kept anywhere else, so once deleted they are gone.\n\nDelete everything?`))) return;
-  cleaning = true;
-  const b = $(all ? "emptyall" : "emptycopies");
-  document.querySelectorAll("#actions button").forEach(x => x.disabled = true);
-  try {
-    const s = await stepAll("/api/empty-trash", { all }, s => { b.textContent = T(`删除中… ${s.checked} / ${n}，已删 ${s.deleted}`, `Deleting… ${s.checked} of ${n}, ${s.deleted} deleted`); });
-    await afterCleaning(T(`已永久删除 ${s.deleted} 个文件（${gb(s.deleted_bytes)}）`, `${s.deleted} files deleted for good (${gb(s.deleted_bytes)})`) +
-      (s.skipped.length ? T(`，${s.skipped.length} 个留在回收站：`, `; ${s.skipped.length} stay in the trash:`) : ""), s.skipped);
-  } catch (e) { cleaning = false; document.querySelectorAll("#actions button").forEach(x => x.disabled = false); toast(T("失败：", "Failed: ") + e.message); }
+  startJob({ kind:"empty", all });
 }
+pollJob();
 
 // ------------------------------------------------------------------------------------------------ a person
 async function personCrumb() {

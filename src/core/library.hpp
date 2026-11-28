@@ -183,7 +183,8 @@ class Library {
     // Sets after the id `after` (a set's first id), in order, until budget_ms has passed (the page calls again with `next`).
     // dry_run: what there is to move, from the catalogue alone (nothing read, nothing moved).
     // {groups, files, bytes, checked, moved, moved_bytes, skipped[{id, path, error}], next (0: no group left)}
-    json::Value trash_copies(bool dry_run, int64_t after, int64_t budget_ms);
+    // regroup_after: false when the caller goes on with the next sets and regroups once at the end (the server's job)
+    json::Value trash_copies(bool dry_run, int64_t after, int64_t budget_ms, bool regroup_after = true);
     // Deletes files in the trash for good (cleanup.cpp): only those the catalogue moved there, while they are still inside
     // the trash folder. all=false: only redundant copies, those of which an identical file is still kept outside the
     // trash (in the catalogue, on disk, another file, the same bytes: checked again before each deletion).

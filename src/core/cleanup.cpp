@@ -31,7 +31,7 @@ std::string redundant(const std::string& copy, const std::string& kept, const st
 }
 }  // namespace
 
-Value Library::trash_copies(bool dry_run, int64_t after, int64_t budget_ms) {
+Value Library::trash_copies(bool dry_run, int64_t after, int64_t budget_ms, bool regroup_after) {
     const std::string dir = setting("trash_dir");
     if (dir.empty()) throw std::runtime_error("no trash folder is set: run `kairophoto config trash <folder>` first");
     // Files of the same content (hash and size), wherever they are, whatever folder or account they are in: also the
@@ -112,7 +112,7 @@ Value Library::trash_copies(bool dry_run, int64_t after, int64_t budget_ms) {
         }
         if (std::next(it) != groups.end() && platform::now_ms() - start > budget_ms) { next = it->first; break; }
     }
-    if (moved) regroup();
+    if (moved && regroup_after) regroup();
     out.set("checked", checked); out.set("moved", moved); out.set("moved_bytes", moved_bytes);
     out.set("skipped", skipped); out.set("next", next);
     return out;

@@ -3,10 +3,12 @@
 #define CPPHTTPLIB_THREAD_POOL_COUNT 16
 #include "httplib.h"
 #include "web/server.hpp"
+#include <atomic>
 #include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "platform/platform.hpp"
@@ -63,7 +65,55 @@ static std::vector<int64_t> ids_of(const Value& body) {
     return ids;
 }
 
+// The one clean-up job of the server (see /api/job in serve()).
+struct CleanupJob {
+    std::mutex mu;
+    std::thread th;
+    std::atomic<bool> stop{false};
+    std::string kind, error;
+    bool all = false, running = false, stopped = false;
+    int64_t started_ms = 0, finished_ms = 0, total = 0, total_bytes = 0, checked = 0, done = 0, done_bytes = 0;
+    Value skipped = Value::array();
+
+    void reset(const std::string& k, bool a) {    // mu held
+        kind = k; all = a; error.clear();
+        running = true; stopped = false; stop = false;
+        started_ms = platform::now_ms(); finished_ms = 0;
+        total = total_bytes = checked = done = done_bytes = 0;
+        skipped = Value::array();
+    }
+    Value json_unlocked() const {
+        return Value::object({{"kind", kind}, {"all", all}, {"running", running}, {"stopped", stopped}, {"error", error},
+                              {"started_ms", started_ms}, {"finished_ms", finished_ms}, {"total", total}, {"total_bytes", total_bytes},
+                              {"checked", checked}, {"done", done}, {"done_bytes", done_bytes}, {"skipped", skipped}});
+    }
+    Value json() { std::lock_guard<std::mutex> l(mu); return json_unlocked(); }
+    void run(Library& lib) {
+        int64_t after = 0;
+        try {
+            do {
+                const Value r = kind == "copies" ? lib.trash_copies(false, after, 5000, false) : lib.empty_trash(all, false, after, 5000);
+                std::lock_guard<std::mutex> l(mu);
+                checked += r["checked"].integer();
+                done += kind == "copies" ? r["moved"].integer() : r["deleted"].integer();
+                done_bytes += kind == "copies" ? r["moved_bytes"].integer() : r["deleted_bytes"].integer();
+                for (auto& x : r["skipped"].items()) if (skipped.size() < 200) skipped.push(x);
+                after = r["next"].integer();
+            } while (after && !stop);
+            if (kind == "copies" && done) lib.regroup();
+        } catch (const std::exception& e) {
+            std::lock_guard<std::mutex> l(mu);
+            error = e.what();
+        }
+        std::lock_guard<std::mutex> l(mu);
+        stopped = after != 0;
+        running = false;
+        finished_ms = platform::now_ms();
+    }
+};
+
 int serve(Library& lib, const ServeOptions& opt) {
+    CleanupJob job;
     std::string token = lib.setting("web_token");
     if (token.empty()) { token = platform::random_token(16); lib.set_setting("web_token", token); }
     const Tools tools = find_tools();
@@ -219,8 +269,39 @@ int serve(Library& lib, const ServeOptions& opt) {
     };
     svr.Post("/api/trash", change(true));
     svr.Post("/api/restore", change(false));
-    // one click for the extra exact copies, and emptying the trash: each call works for about 3 s (each file is checked on
-    // disk first) and says where to go on ("next"); the page calls again until next is 0. {dry_run, after[, all]}
+    // The long clean-ups (every extra exact copy to the trash, emptying the trash) run here, in the server, as one job at a
+    // time: the page starts it, asks how it goes and may stop it. Closing or reloading the page, or the phone going to
+    // sleep, changes nothing. The work goes in steps of a few seconds (each file is checked on disk first); the groups
+    // are worked out again once, at the end.
+    //   POST /api/job {kind: "copies" | "empty", all?}: starts it (409 while one runs)
+    //   GET  /api/job: {kind, all, running, stopped, error, started_ms, finished_ms, total, total_bytes, checked, done,
+    //                   done_bytes, skipped[]}   (kind "" when none has run since the server started)
+    //   POST /api/job/stop: it stops after the step it is in
+    svr.Get("/api/job", [&](const httplib::Request&, httplib::Response& res) { send_json(res, job.json()); });
+    svr.Post("/api/job/stop", [&](const httplib::Request&, httplib::Response& res) {
+        job.stop = true;
+        send_json(res, job.json());
+    });
+    svr.Post("/api/job", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const Value b = Value::parse(req.body);
+            const std::string kind = b["kind"].str();
+            if (kind != "copies" && kind != "empty") throw std::runtime_error("kind: copies or empty");
+            const bool all = b["all"].boolean();
+            std::lock_guard<std::mutex> l(job.mu);
+            if (job.running) { send_json(res, Value::object({{"error", "a clean-up is already running"}}), 409); return; }
+            // what there is to do, from the catalogue (quick): the job's total
+            const Value plan = kind == "copies" ? lib.trash_copies(true, 0, 0) : lib.empty_trash(all, true, 0, 0);
+            if (job.th.joinable()) job.th.join();
+            job.reset(kind, all);
+            job.total = kind == "copies" || all ? plan["files"].integer() : plan["copies"].integer();
+            job.total_bytes = kind == "copies" || all ? plan["bytes"].integer() : plan["copies_bytes"].integer();
+            job.th = std::thread([&lib, &job = job] { job.run(lib); });
+            send_json(res, job.json_unlocked());
+        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    // the counts before starting (dry_run), and the same work in steps called by the caller (after, next):
+    // {dry_run, after[, all]}
     svr.Post("/api/trash-copies", [&](const httplib::Request& req, httplib::Response& res) {
         try {
             const Value b = Value::parse(req.body);
@@ -247,6 +328,8 @@ int serve(Library& lib, const ServeOptions& opt) {
     const bool listened = svr.listen(opt.host, opt.port);
     stop_tinies = true;
     tinies.join();
+    job.stop = true;
+    if (job.th.joinable()) job.th.join();
     if (!listened) { std::fprintf(stderr, "kairophoto: cannot listen on %s:%d (in use?)\n", opt.host.c_str(), opt.port); return 1; }
     return 0;
 }
