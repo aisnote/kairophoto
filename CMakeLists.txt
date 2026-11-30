@@ -51,7 +51,7 @@ endif()
 # providers_cuda / providers_shared beside it). Models with an .onnx beside their .xml then run there.
 set(KAIROPHOTO_ONNXRUNTIME_DIR "" CACHE PATH "ONNX Runtime (GPU build) with include/ and lib/; empty: no NVIDIA graphics")
 if(KAIROPHOTO_ONNXRUNTIME_DIR AND WIN32)
-  message(FATAL_ERROR "KAIROPHOTO_ONNXRUNTIME_DIR: wired for Linux only so far (see HANDOFF.md)")
+  message(FATAL_ERROR "KAIROPHOTO_ONNXRUNTIME_DIR: wired for Linux only so far")
 elseif(KAIROPHOTO_ONNXRUNTIME_DIR)
   list(APPEND KP_NET src/ai/net_onnxruntime.cpp)
 else()

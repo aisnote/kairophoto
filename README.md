@@ -85,6 +85,8 @@ build/kp_tests.exe --clip <models> # C++ 的分词和编码器对照 Python 的�
 第三方：cpp-httplib（MIT）、TinyEXIF（BSD-2）在 `third_party/`；SQLite、libjpeg-turbo、libpng、libwebp、libheif + libde265；
 OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、
 face-detection-retail-0004 / landmarks-regression-retail-0009 / face-reidentification-retail-0095（Apache 2.0）；地点数据 GeoNames（CC BY 4.0）。
+
+KairoPhoto 本身：MIT 许可证，见 `LICENSE`。
 ## 发布
 
 ```
