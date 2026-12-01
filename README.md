@@ -1,5 +1,7 @@
 # kairophoto
 
+中文 | [English](README.en.md) · 产品页：https://aisnote.github.io/kairophoto-app/
+
 扫描照片和视频文件夹，建一个目录库（SQLite + WebP 缩略图），找出重复照片、截图、自拍、非相机图片和拍坏的照片，
 按人脸把照片归到每个人，按拍摄地点（离线反查城市）和事件整理，在内网网页上浏览，把不要的移到你指定的回收站目录（可以恢复）。
 
@@ -87,6 +89,7 @@ OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用
 face-detection-retail-0004 / landmarks-regression-retail-0009 / face-reidentification-retail-0095（Apache 2.0）；地点数据 GeoNames（CC BY 4.0）。
 
 KairoPhoto 本身：MIT 许可证，见 `LICENSE`。
+
 ## 发布
 
 ```
