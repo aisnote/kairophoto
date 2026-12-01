@@ -34,10 +34,11 @@ kairophoto query --event 123 --sort oldest    # 一个事件里的照片，按�
 kairophoto places                             # 拍摄地点；query --place 普莱森顿 / --country US
 ```
 
-每个命令都支持 `--json`（stdout 输出一个 JSON 文档）和 `--data <目录>`（目录库位置，默认 `%LOCALAPPDATA%\KairoPhoto`）。
+每个命令都支持 `--json`（stdout 输出一个 JSON 文档）和 `--data <目录>`（目录库位置，Windows 默认 `%LOCALAPPDATA%\KairoPhoto`，
+Linux 默认 `$XDG_DATA_HOME/KairoPhoto` 或 `~/.local/share/KairoPhoto`）。
 退出码：0 成功，1 失败，2 用法错误。
 
-视频（以及 gif、bmp、tiff）需要 `ffmpeg.exe` 和 `ffprobe.exe`：放在 kairophoto 旁边、它的 `ffmpeg\` 子目录里，或在 PATH 上。
+视频（以及 gif、bmp、tiff）需要 `ffmpeg` 和 `ffprobe`（Windows 上是 `.exe`）：放在 kairophoto 旁边、它的 `ffmpeg` 子目录里，或在 PATH 上。
 
 ## 识别什么
 
@@ -70,6 +71,7 @@ AI 分析只读目录库里的缩略图，不碰原文件。模型放在 kairoph
 速度（Xeon E5-1650 v4，6 核，CPU）：CLIP 图像编码约每秒 10 张（ViT-B/16 在这颗 CPU 上的上限：INT8 量化不更快，打开超线程 +17%），
 人脸检测每秒 260 张；10 万张约 3 小时，在后台做，扫描完就可以先看重复、截图、模糊。人脸特征（只对人物照片，要读原图）：
 LFW 的小图每秒 135 张，手机原图主要花在解码上。10 万条记录、3.3 万张脸：归类 2.9 秒，没有新脸时 0.15 秒。新 CPU（VNNI/AMX）或 Intel 显卡、NPU 快很多。
+Linux 上有 NVIDIA 显卡时，模型通过 ONNX Runtime + CUDA 运行（`KAIROPHOTO_ONNXRUNTIME_DIR`）：RTX 5090 上 CLIP 每秒约 2,900 张，CPU 是 166 张。
 
 文件格式按文件头判断，不只看扩展名（手机常把 HEIC 存成 .jpg）。
 
@@ -83,6 +85,8 @@ build/kp_tests.exe                # 测试
 build/kp_tests.exe --bench 100000 # 10 万条记录下目录库各操作的耗时
 build/kp_tests.exe --clip <models> # C++ 的分词和编码器对照 Python 的参考结果，以及推理速度
 ```
+
+Linux 发布版：`tools/build_linux_release.sh`（在 Ubuntu 22.04 容器里构建）和 `tools/package_linux.sh`。
 
 第三方：cpp-httplib（MIT）、TinyEXIF（BSD-2）在 `third_party/`；SQLite、libjpeg-turbo、libpng、libwebp、libheif + libde265；
 OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、
