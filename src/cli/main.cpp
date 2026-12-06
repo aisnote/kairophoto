@@ -122,7 +122,8 @@ int cmd_scan(int argc, char** argv) {
     if (!quiet) std::fprintf(stderr, "\n");
     Value v = Value::object({{"ok", !r.stopped}, {"stopped", r.stopped}, {"listed", r.listed}, {"unchanged", r.unchanged}, {"analysed", r.analysed},
                              {"photos", r.photos}, {"videos", r.videos}, {"errors", r.errors}, {"missing", r.missing}, {"groups", r.groups},
-                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}, {"reused", r.reused}, {"appledouble", r.appledouble}});
+                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}, {"reused", r.reused}, {"appledouble", r.appledouble},
+                             {"retried", r.retried}, {"gps_cleared", r.gps_cleared}});
     Value errs = Value::array();
     for (auto& e : r.error_samples) errs.push(Value::object({{"path", e.first}, {"error", e.second}}));
     v.set("error_samples", errs);
@@ -137,6 +138,8 @@ int cmd_scan(int argc, char** argv) {
     std::string text = t;
     if (r.appledouble) text += "  " + std::to_string(r.appledouble) + " macOS \"._\" companion files left out (not pictures)\n";
     if (r.reused) text += "  " + std::to_string(r.reused) + " of them already in the catalogue (the same content elsewhere): its analysis taken, nothing decoded\n";
+    if (r.retried) text += "  " + std::to_string(r.retried) + " files that could not be read were tried again\n";
+    if (r.gps_cleared) text += "  " + std::to_string(r.gps_cleared) + " HEIC photos had wrong coordinates from an older version (they have none): taken off, with the place\n";
     for (auto& d : r.skipped_dirs) text += "  skipped (Lomorage's thumbnails, not photos): " + d + "\n";
     if (r.forgotten) text += "  " + std::to_string(r.forgotten) + " files of those folders taken out of the catalogue\n";
     for (size_t i = 0; i < r.error_samples.size() && i < 5; i++) text += "  error: " + r.error_samples[i].first + ": " + r.error_samples[i].second + "\n";
@@ -600,7 +603,7 @@ int cmd_doctor(int argc, char** argv) {
 struct Command { const char* name; const char* summary; const char* usage; };
 const Command kCommands[] = {
     {"scan", "scan folders into the catalogue (only new and changed files; a content already catalogued, in any folder, is not looked at again; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--retry-errors] [--no-ai] [--quiet] [--json]\n"
-              "  --retry-errors: the files that could not be read are tried again (after installing ffmpeg, say)"},
+              "  --retry-errors: the files that could not be read are tried again (without it: only when the decoders or ffmpeg changed since that folder's last scan)"},
     {"status", "what the catalogue holds: counts, groups, flags, the trash folder", "kairophoto status [--json]"},
     {"ai", "look at the pictures with neural networks (faces, people, landscape, document, food, pet; search); scan does it too",
      "kairophoto ai [--threads N] [--device CPU|GPU|NPU|AUTO|CUDA] [--quiet] [--json]"},

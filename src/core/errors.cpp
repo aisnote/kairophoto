@@ -163,6 +163,24 @@ int64_t Library::forget_appledouble() {
     return int64_t(gone.size());
 }
 
+std::vector<std::pair<int64_t, std::string>> Library::heic_with_gps() {
+    std::vector<std::pair<int64_t, std::string>> out;
+    std::lock_guard<std::mutex> l(mu_);
+    auto s = db_->prepare("SELECT id, path FROM files WHERE lat IS NOT NULL AND status='ok' AND lower(ext) IN ('heic','heif')");
+    while (s.step()) out.push_back({s.i64(0), s.text(1)});
+    return out;
+}
+
+int64_t Library::clear_gps(const std::vector<int64_t>& ids) {
+    if (ids.empty()) return 0;
+    std::lock_guard<std::mutex> l(mu_);
+    Transaction t(*db_);
+    auto u = db_->prepare("UPDATE files SET lat=NULL, lon=NULL, place=NULL, place_en=NULL, country=NULL WHERE id=?");
+    for (auto id : ids) { u.bind(1, id); u.run(); }
+    t.commit();
+    return int64_t(ids.size());
+}
+
 Value Library::errors(int64_t since_ms, int examples) {
     Value out = Value::object();
     std::map<int64_t, std::string> path_of;          // "#id" in the log: its path

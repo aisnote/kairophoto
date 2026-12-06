@@ -216,6 +216,7 @@ static void analyze_photo(FileInfo& f, Library& lib, const Tools& tools, bool re
     }
     f.width = d.full_w; f.height = d.full_h;
     TinyEXIF::EXIFInfo e;
+    e.clear();   // parseFromEXIFSegment (HEIC) starts from what is there: without this, a photo with no GPS got stray coordinates
     int r = TinyEXIF::PARSE_INVALID_JPEG;
     if (!d.exif.empty()) r = e.parseFromEXIFSegment(reinterpret_cast<const uint8_t*>(d.exif.data()), unsigned(d.exif.size()));
     else if (sniff_format(bytes) == "jpg") r = e.parseFrom(reinterpret_cast<const uint8_t*>(bytes.data()), unsigned(bytes.size()));

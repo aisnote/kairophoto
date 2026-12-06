@@ -135,6 +135,10 @@ class Library {
     // takes the files under a folder out of the catalogue, with their faces (their thumbnails: prune_thumbs())
     int64_t forget_under(const std::string& dir);
     int64_t forget_appledouble();                           // the macOS "._" companion files: out of the catalogue
+    // HEIC files with coordinates in the catalogue (id, path): before the fix of 2026-12 one with none in its EXIF could get
+    // stray ones; clear_gps takes the coordinates and the place off such files
+    std::vector<std::pair<int64_t, std::string>> heic_with_gps();
+    int64_t clear_gps(const std::vector<int64_t>& ids);
     int64_t prune_thumbs();                                 // thumbnails and previews no file uses any more: deleted     // files of the root not seen by the scan that started at scan_ms
 
     // duplicates and suggestions over the whole catalogue (classify.cpp); returns the number of groups

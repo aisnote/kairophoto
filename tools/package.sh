@@ -66,7 +66,7 @@ Linked into kairophoto.exe:
   zlib (zlib license), cpp-httplib (MIT), TinyEXIF (BSD-2-Clause), the GCC runtime (GPL-3.0 with the GCC Runtime
   Library Exception), winpthreads (MIT and BSD-3-Clause).
 
-libheif.dll (LGPL-3.0): libheif 1.17.6, https://github.com/strukturag/libheif, with libde265 1.0.15 (LGPL-3.0,
+libheif.dll (LGPL-3.0): libheif 1.23.7, https://github.com/strukturag/libheif, with libde265 1.0.15 (LGPL-3.0,
   https://github.com/strukturag/libde265) and dav1d 1.3.0 (BSD-2-Clause, https://code.videolan.org/videolan/dav1d)
   built in, decoders only. It may be replaced by another build of libheif with the same interface. How it was built:
   tools/build_libheif.sh, below; the sources are at the addresses above.

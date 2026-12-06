@@ -10,6 +10,7 @@
 #include <webp/decode.h>
 #include <webp/encode.h>
 #include "TinyEXIF.h"
+#include "platform/platform.hpp"
 
 namespace kp {
 
@@ -209,6 +210,69 @@ static bool decode_heif(const std::string& bytes, int min_long, Decoded& out, st
         }
     }
     return heif_to_image(main.h, out.img, error);
+}
+
+// libheif reads a file through this: from the disk in blocks, only the parts it asks for (the boxes, the EXIF item)
+namespace {
+struct PartReader {
+    std::string path, block, error;
+    uint64_t size = 0, pos = 0, block_at = 0;
+    static PartReader& of(void* u) { return *static_cast<PartReader*>(u); }
+    static int64_t get_position(void* u) { return int64_t(of(u).pos); }
+    static int read(void* data, size_t n, void* u) {
+        PartReader& r = of(u);
+        auto* out = static_cast<char*>(data);
+        while (n > 0) {
+            if (r.pos < r.block_at || r.pos >= r.block_at + r.block.size()) {
+                if (r.pos >= r.size) return 1;
+                if (!platform::read_part(r.path, r.pos, std::max<size_t>(n, 256 * 1024), r.block, r.error) || r.block.empty()) return 1;
+                r.block_at = r.pos;
+            }
+            const size_t k = std::min<size_t>(n, r.block_at + r.block.size() - r.pos);
+            std::memcpy(out, r.block.data() + (r.pos - r.block_at), k);
+            out += k; n -= k; r.pos += k;
+        }
+        return 0;
+    }
+    static int seek(int64_t p, void* u) { if (p < 0 || uint64_t(p) > of(u).size) return 1; of(u).pos = uint64_t(p); return 0; }
+    static heif_reader_grow_status wait_for_file_size(int64_t target, void* u) {
+        return uint64_t(target) > of(u).size ? heif_reader_grow_status_size_beyond_eof : heif_reader_grow_status_size_reached;
+    }
+};
+}  // namespace
+
+int heif_has_gps(const std::string& path, std::string& error) {
+    PartReader r;
+    r.path = path;
+    int64_t mtime = 0;
+    if (!platform::stat_file(path, r.size, mtime)) { error = "cannot read it"; return -1; }
+    heif_reader api{};
+    api.reader_api_version = 1;
+    api.get_position = PartReader::get_position;
+    api.read = PartReader::read;
+    api.seek = PartReader::seek;
+    api.wait_for_file_size = PartReader::wait_for_file_size;
+    HeifCtx ctx;
+    heif_error e = heif_context_read_from_reader(ctx.c, &api, &r, nullptr);
+    if (e.code != heif_error_Ok) { error = std::string("HEIF: ") + (r.error.empty() ? e.message : r.error); return -1; }
+    HeifHandle main;
+    if ((e = heif_context_get_primary_image_handle(ctx.c, &main.h)).code != heif_error_Ok) { error = std::string("HEIF: ") + e.message; return -1; }
+    heif_item_id meta[4];
+    if (heif_image_handle_get_list_of_metadata_block_IDs(main.h, "Exif", meta, 4) < 1) return 0;
+    const size_t sz = heif_image_handle_get_metadata_size(main.h, meta[0]);
+    std::string blk(sz, '\0');
+    if (sz <= 4 || heif_image_handle_get_metadata(main.h, meta[0], blk.data()).code != heif_error_Ok) { error = "HEIF: its EXIF cannot be read"; return -1; }
+    const uint32_t off = (uint32_t(uint8_t(blk[0])) << 24) | (uint32_t(uint8_t(blk[1])) << 16) | (uint32_t(uint8_t(blk[2])) << 8) | uint8_t(blk[3]);
+    if (4 + size_t(off) >= sz) return 0;
+    const std::string exif = std::string("Exif\0\0", 6) + blk.substr(4 + off);
+    TinyEXIF::EXIFInfo x;
+    x.clear();
+    if (x.parseFromEXIFSegment(reinterpret_cast<const uint8_t*>(exif.data()), unsigned(exif.size())) != TinyEXIF::PARSE_SUCCESS) return 0;
+    return x.GeoLocation.hasLatLon() && (x.GeoLocation.Latitude != 0 || x.GeoLocation.Longitude != 0) ? 1 : 0;
+}
+
+std::string decoder_versions() {
+    return std::string("libheif ") + heif_get_version() + ", webp " + std::to_string(WebPGetDecoderVersion());
 }
 
 // ---------------------------------------------------------------------------------------------------------- WebP

@@ -37,6 +37,30 @@ static bool thumbnails_of_another_program(const std::string& dir) {
     return platform::is_dir(parent + platform::native("/master")) && (platform::is_dir(parent + platform::native("/lomodTrash")) || platform::exists(parent.substr(0, parent.find_last_of(platform::separator())) + platform::native("/assets.db")));
 }
 
+// Once per catalogue: versions before 2026-12 gave a HEIC with no GPS in its EXIF the coordinates left over from another
+// file. Every HEIC with coordinates has its EXIF read again (only that part of the file, no decoding); those with none
+// lose the coordinates and the place. Files that cannot be read now keep theirs; a stopped check is done again next time.
+static int64_t check_heic_gps(Library& lib, int threads, std::atomic<bool>* stop) {
+    const auto files = lib.heic_with_gps();
+    std::atomic<size_t> next{0};
+    std::mutex mu;
+    std::vector<int64_t> stray;
+    std::vector<std::thread> pool;
+    for (int t = 0; t < std::max(1, std::min(threads, 8)); t++)
+        pool.emplace_back([&] {
+            for (size_t k; (k = next++) < files.size();) {
+                if (stop && stop->load()) return;
+                std::string err;
+                if (heif_has_gps(files[k].second, err) == 0) { std::lock_guard<std::mutex> l(mu); stray.push_back(files[k].first); }
+            }
+        });
+    for (auto& t : pool) t.join();
+    const int64_t n = lib.clear_gps(stray);
+    if (!(stop && stop->load())) lib.set_setting("heic_gps_checked", "1");
+    if (n) lib.log("scan", "HEIC GPS check", std::to_string(n) + " files with no GPS in their EXIF had stray coordinates: taken off, with the place");
+    return n;
+}
+
 ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(const ScanProgress&)>& progress) {
     ScanReport rep;
     const auto t0 = Clock::now();
@@ -45,6 +69,8 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     const int64_t scan_ms = std::max<int64_t>(platform::now_ms(), std::atoll(lib.setting("last_scan_ms", "0").c_str()) + 1);
     lib.set_setting("last_scan_ms", std::to_string(scan_ms));
     const Tools tools = find_tools();
+    // files that could not be read are tried again when what reads them changed (a newer libheif, ffmpeg installed)
+    const std::string readers = decoder_versions() + (tools.ffmpeg.empty() ? ", no ffmpeg" : ", ffmpeg");
     const std::string trash = lib.setting("trash_dir");
     const std::vector<std::string> skip = {lib.data(), trash.empty() ? std::string("|") : trash};
 
@@ -61,6 +87,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
         const int64_t rid = lib.root_id(root);
         roots.push_back(rid);
         auto known = lib.known(rid);
+        const bool retry = opt.retry_errors || lib.setting("readers:" + std::to_string(rid)) != readers;
         platform::walk(root, skip, [&](const platform::DirEntry& e) {
             const std::string ext = ext_of(e.path);
             const bool photo = is_photo_ext(ext) || is_other_still_ext(ext), video = is_video_ext(ext);
@@ -72,12 +99,13 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
             pr.listed++;
             auto it = known.find(platform::key_of(e.path));
             if (!opt.force && it != known.end() && it->second.size == int64_t(e.size) && it->second.mtime == e.mtime && it->second.version == kAnalysisVersion &&
-                it->second.status != "trashed" && !(opt.retry_errors && it->second.status == "error")) {
+                it->second.status != "trashed" && !(retry && it->second.status == "error")) {
                 seen.push_back(it->second.id);
                 if (it->second.created != e.created) created.push_back({it->second.id, e.created});
                 rep.unchanged++;
                 pr.unchanged++;
             } else {
+                if (it != known.end() && it->second.status == "error") rep.retried++;
                 FileInfo f;
                 f.root_id = rid; f.path = e.path; f.size = e.size; f.mtime = e.mtime; f.created = e.created; f.ext = ext; f.kind = video ? "video" : "photo";
                 f.rel = e.path.size() > root.size() ? e.path.substr(root.size() + (root.back() == platform::separator() ? 0 : 1)) : e.path;
@@ -164,6 +192,8 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     // 3. what is gone, then groups and suggestions over everything (a stopped scan keeps both as they were)
     if (!rep.stopped) {
         for (auto rid : roots) rep.missing += lib.mark_missing(rid, scan_ms);
+        for (auto rid : roots) lib.set_setting("readers:" + std::to_string(rid), readers);
+        if (lib.setting("heic_gps_checked") != "1") rep.gps_cleared = check_heic_gps(lib, threads, opt.stop);
         rep.groups = lib.regroup();
     }
     rep.seconds = since(t0);

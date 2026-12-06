@@ -27,6 +27,12 @@ bool decode_small(const std::string& ext, const std::string& bytes, int min_long
 bool decode_full(const std::string& ext, const std::string& bytes, Decoded& out, std::string& error);
 bool decode_png(const std::string& bytes, Image& out, std::string& error);
 std::string sniff_format(const std::string& bytes);   // "jpg", "png", "webp", "heic", "avif", "gif", "bmp", "tiff", or ""
+// A HEIC/HEIF file's EXIF block alone, read from the file without decoding the picture: 1 it has GPS coordinates, 0 it
+// has none, -1 it could not be read (error says why).
+int heif_has_gps(const std::string& path, std::string& error);
+// The versions of the picture decoders built in ("libheif 1.23.7 ..."): files that could not be read are tried again
+// when these change.
+std::string decoder_versions();
 
 bool is_photo_ext(const std::string& ext);    // decoded here
 bool is_video_ext(const std::string& ext);    // through ffmpeg

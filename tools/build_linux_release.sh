@@ -7,7 +7,7 @@
 #   <out>                written: heif/ (libheif.so, decoders only), build/ (kairophoto, kp_tests)
 #
 # Inside the container, from source: libjpeg-turbo 3.1.0 (the tj3 API; static), libwebp 1.4.0 (with sharpyuv; static),
-# and libheif 1.17.6 as a shared library (LGPL-3.0: kept replaceable) with libde265 1.0.15 (LGPL-3.0, HEIC) and dav1d
+# and libheif 1.23.7 as a shared library (LGPL-3.0: kept replaceable) with libde265 1.0.15 (LGPL-3.0, HEIC) and dav1d
 # 1.3.0 (BSD-2, AVIF) built in, decoders only, no plugins. SQLite, libpng and zlib: Ubuntu's static libraries.
 set -euo pipefail
 if [ "${1:-}" != "--inside" ]; then
@@ -48,12 +48,13 @@ meson setup b-dav1d dav1d-1.3.0 --buildtype=release --default-library=static -Db
     -Denable_tests=false --prefix=/usr/local --libdir=lib >/dev/null
 ninja -C b-dav1d install >/dev/null
 
-get heif.tgz https://github.com/strukturag/libheif/releases/download/v1.17.6/libheif-1.17.6.tar.gz
-cmake -S libheif-1.17.6 -B b-heif -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/out/heif \
+get heif.tgz https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz
+cmake -S libheif-1.23.7 -B b-heif -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/out/heif \
     -DCMAKE_INSTALL_LIBDIR=lib -DWITH_LIBDE265=ON -DWITH_LIBDE265_PLUGIN=OFF -DWITH_DAV1D=ON -DWITH_DAV1D_PLUGIN=OFF \
-    -DWITH_X265=OFF -DWITH_KVAZAAR=OFF -DWITH_AOM_DECODER=OFF -DWITH_AOM_ENCODER=OFF -DWITH_SvtEnc=OFF -DWITH_RAV1E=OFF \
+    -DWITH_X265=OFF -DWITH_KVAZAAR=OFF -DWITH_X264=OFF -DWITH_OpenH264_DECODER=OFF -DWITH_VVDEC=OFF -DWITH_VVENC=OFF \
+    -DWITH_UVG266=OFF -DWITH_AOM_DECODER=OFF -DWITH_AOM_ENCODER=OFF -DWITH_SvtEnc=OFF -DWITH_RAV1E=OFF \
     -DWITH_JPEG_DECODER=OFF -DWITH_JPEG_ENCODER=OFF -DWITH_OpenJPEG_ENCODER=OFF -DWITH_OpenJPEG_DECODER=OFF -DWITH_FFMPEG_DECODER=OFF \
-    -DWITH_LIBSHARPYUV=OFF -DENABLE_PLUGIN_LOADING=OFF -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF -DBUILD_TESTING=OFF \
+    -DWITH_OPENJPH_ENCODER=OFF -DWITH_LIBSHARPYUV=OFF -DENABLE_PLUGIN_LOADING=OFF -DWITH_EXAMPLES=OFF -DBUILD_DOCUMENTATION=OFF -DWITH_GDK_PIXBUF=OFF -DBUILD_TESTING=OFF \
     -DLIBDE265_INCLUDE_DIR=/usr/local/include -DLIBDE265_LIBRARY=/usr/local/lib/libde265.a \
     -DDAV1D_INCLUDE_DIR=/usr/local/include -DDAV1D_LIBRARY=/usr/local/lib/libdav1d.a \
     "-DCMAKE_C_FLAGS=-DLIBDE265_STATIC_BUILD" "-DCMAKE_CXX_FLAGS=-DLIBDE265_STATIC_BUILD" \
@@ -69,7 +70,7 @@ echo "newest glibc symbol: $(objdump -T /out/build/kairophoto | grep -o 'GLIBC_[
 # the licenses of what goes into the package (source trees and Ubuntu's copyright files)
 L=/out/licenses
 mkdir -p "$L"
-cp libheif-1.17.6/COPYING "$L/libheif-LGPL-3.0.txt"
+cp libheif-1.23.7/COPYING "$L/libheif-LGPL-3.0.txt"
 cp libde265-1.0.15/COPYING "$L/libde265-LGPL-3.0.txt"
 cp dav1d-1.3.0/COPYING "$L/dav1d-BSD-2-Clause.txt"
 cp libjpeg-turbo-3.1.0/README.ijg "$L/libjpeg-turbo-README.ijg.txt"

@@ -85,7 +85,7 @@ Linked into kairophoto:
   (BSD-3-Clause), zlib (zlib license), xxHash (BSD-2-Clause), cpp-httplib (MIT), TinyEXIF (BSD-2-Clause).
   The C++ runtime is the system's (libstdc++ of GCC 12 or newer).
 
-lib/libheif.so.1 (LGPL-3.0): libheif 1.17.6, https://github.com/strukturag/libheif, with libde265 1.0.15 (LGPL-3.0,
+lib/libheif.so.1 (LGPL-3.0): libheif 1.23.7, https://github.com/strukturag/libheif, with libde265 1.0.15 (LGPL-3.0,
   https://github.com/strukturag/libde265) and dav1d 1.3.0 (BSD-2-Clause, https://code.videolan.org/videolan/dav1d)
   built in, decoders only. It may be replaced by another build of libheif with the same interface. How it was built:
   tools/build_linux_release.sh, below; the sources are at the addresses above.

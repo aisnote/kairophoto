@@ -425,7 +425,14 @@ int main(int argc, char** argv) {
         CHECK(same.analysed == 0);
         o.retry_errors = true;
         ScanReport again = scan(lib, o, nullptr);
-        CHECK(again.analysed == 1 && again.errors == 1);
+        CHECK(again.analysed == 1 && again.errors == 1 && again.retried == 1);
+        // other decoders (a newer libheif, ffmpeg installed): tried again once without being asked
+        o.retry_errors = false;
+        for (auto& r : lib.roots()) lib.set_setting("readers:" + std::to_string(r.first), "older decoders");
+        ScanReport newer = scan(lib, o, nullptr);
+        CHECK(newer.retried == 1);
+        CHECK(scan(lib, o, nullptr).retried == 0);
+        CHECK(lib.setting("heic_gps_checked") == "1");
     }
     std::error_code ec;
     fs::remove_all(dir, ec);
