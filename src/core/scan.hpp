@@ -13,6 +13,7 @@ struct ScanOptions {
     int threads = 0;                     // 0: one per hardware thread
     int video_threads = 2;               // ffmpeg runs at once at most this many times
     bool force = false;                  // analyse every file again
+    bool retry_errors = false;           // files that could not be read last time: tried again (else only when they change)
     std::atomic<bool>* stop = nullptr;   // set to stop early: what is done is kept
 };
 
@@ -25,6 +26,7 @@ struct ScanProgress {
 struct ScanReport {
     int64_t listed = 0, unchanged = 0, analysed = 0, photos = 0, videos = 0, errors = 0, missing = 0, skipped_other = 0;
     int64_t reused = 0;                      // of those analysed: content already in the catalogue, its analysis taken (no decoding)
+    int64_t appledouble = 0;                 // macOS "._" companion files: not pictures, left out (and taken out of the catalogue)
     int groups = 0;
     double seconds = 0, walk_seconds = 0;
     bool stopped = false;

@@ -115,7 +115,7 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
             const size_t k = next++;
             if (k >= todo.size()) break;
             const FaceTodo& t = todo[k];
-            FaceSave fs{t.id, {}};
+            FaceSave fs{t.id, {}, {}};
             try {
                 struct Found { ai::FaceBox b; std::vector<float> e; Image face; };
                 std::vector<Found> found_here;
@@ -130,11 +130,14 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
                 if (t.kind == "video") {
                     // three frames (a tenth, the middle, nine tenths in); a person seen in several is kept once, at
                     // their largest
-                    if (!tools.ffmpeg.empty())
+                    int frames = 0;
+                    if (tools.ffmpeg.empty()) fs.error = "ffmpeg not found: the faces in videos need it";
+                    else
                         for (double at : t.duration > 3 ? std::vector<double>{0.1 * t.duration, 0.5 * t.duration, 0.9 * t.duration} : std::vector<double>{1.0}) {
                             Image frame;
-                            if (video_frame(t.path, at, 1600, tools, frame, err)) look(frame);
+                            if (video_frame(t.path, at, 1600, tools, frame, err)) { look(frame); frames++; }
                         }
+                    if (!tools.ffmpeg.empty() && !frames) fs.error = "no frame of the video could be read: " + err;
                     std::stable_sort(found_here.begin(), found_here.end(), [](const Found& x, const Found& y) {
                         return double(x.b.x1 - x.b.x0) * (x.b.y1 - x.b.y0) * x.b.conf > double(y.b.x1 - y.b.x0) * (y.b.y1 - y.b.y0) * y.b.conf;
                     });
@@ -151,7 +154,10 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
                     found_here = std::move(kept);
                 } else {
                     Decoded d;
-                    if (is_photo_ext(t.ext) && platform::read_file(t.path, bytes, err) && decode_small(t.ext, bytes, 1600, d, err)) look(d.img);
+                    if (is_photo_ext(t.ext)) {
+                        if (platform::read_file(t.path, bytes, err) && decode_small(t.ext, bytes, 1600, d, err)) look(d.img);
+                        else fs.error = "the original could not be read: " + err;
+                    }
                 }
                 for (size_t i = 0; i < found_here.size(); i++) {
                     const Found& f = found_here[i];
@@ -162,7 +168,8 @@ static void face_pass(Library& lib, Engine& eng, const AiOptions& opt, AiReport&
                     platform::write_file_atomic(path, webp.data(), webp.size(), werr);
                     fs.faces.push_back(std::move(r));
                 }
-            } catch (const std::exception&) {}
+            } catch (const std::exception& ex) { fs.error = ex.what(); }
+            if (!fs.error.empty()) lib.log("faces", t.path, fs.error);
             found += int64_t(fs.faces.size());
             std::lock_guard<std::mutex> l(mu);
             done.push_back(std::move(fs));
@@ -279,6 +286,7 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
             } catch (const std::exception& ex) {
                 a.error = ex.what();
                 a.labels = "{}";
+                lib.log("ai", "#" + std::to_string(t.id), a.error);
             }
             a.category = category_of(a.flags, t.kind);
             std::lock_guard<std::mutex> l(mu);

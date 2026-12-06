@@ -102,13 +102,14 @@ std::string ai_text(const AiReport& r) {
 
 // ---------------------------------------------------------------------------------------------------------- commands
 int cmd_scan(int argc, char** argv) {
-    Args a = parse(argc, argv, {"threads"}, {"force", "quiet", "no-ai"});
+    Args a = parse(argc, argv, {"threads"}, {"force", "quiet", "no-ai", "retry-errors"});
     if (a.pos.empty()) throw Usage("which folders? kairophoto scan <folder> [<folder>...]");
     Library lib = open_library(a);
     ScanOptions o;
     o.roots = a.pos;
     o.threads = int(a.num("threads", 0));
     o.force = a.has("force");
+    o.retry_errors = a.has("retry-errors");
     o.stop = &g_stop;
     platform::on_interrupt([] { g_stop = true; std::fprintf(stderr, "\nstopping: what is done is kept; scan again to go on\n"); });
     const bool quiet = a.has("quiet");
@@ -121,7 +122,7 @@ int cmd_scan(int argc, char** argv) {
     if (!quiet) std::fprintf(stderr, "\n");
     Value v = Value::object({{"ok", !r.stopped}, {"stopped", r.stopped}, {"listed", r.listed}, {"unchanged", r.unchanged}, {"analysed", r.analysed},
                              {"photos", r.photos}, {"videos", r.videos}, {"errors", r.errors}, {"missing", r.missing}, {"groups", r.groups},
-                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}, {"reused", r.reused}});
+                             {"seconds", r.seconds}, {"listing_seconds", r.walk_seconds}, {"catalogue", lib.data()}, {"reused", r.reused}, {"appledouble", r.appledouble}});
     Value errs = Value::array();
     for (auto& e : r.error_samples) errs.push(Value::object({{"path", e.first}, {"error", e.second}}));
     v.set("error_samples", errs);
@@ -134,6 +135,7 @@ int cmd_scan(int argc, char** argv) {
              r.stopped ? "stopped after" : "scanned", (long long)r.listed, r.seconds, (long long)r.analysed, (long long)r.photos, (long long)r.videos,
              (long long)r.unchanged, (long long)r.errors, (long long)r.missing, r.groups);
     std::string text = t;
+    if (r.appledouble) text += "  " + std::to_string(r.appledouble) + " macOS \"._\" companion files left out (not pictures)\n";
     if (r.reused) text += "  " + std::to_string(r.reused) + " of them already in the catalogue (the same content elsewhere): its analysis taken, nothing decoded\n";
     for (auto& d : r.skipped_dirs) text += "  skipped (Lomorage's thumbnails, not photos): " + d + "\n";
     if (r.forgotten) text += "  " + std::to_string(r.forgotten) + " files of those folders taken out of the catalogue\n";
@@ -510,6 +512,50 @@ int cmd_serve(int argc, char** argv) {
     return serve(lib, o);
 }
 
+// where things went wrong: files that cannot be read, files gone, the AI's failures and the log (Library::errors)
+int cmd_errors(int argc, char** argv) {
+    Args a = parse(argc, argv, {"since", "limit"}, {});
+    Library lib = open_library(a);
+    // --since 7d (the default) | 12h | all: how far back in the log
+    const std::string since = a.get("since", "7d");
+    int64_t since_ms = 0;
+    if (since != "all") {
+        char* end = nullptr;
+        const double n = std::strtod(since.c_str(), &end);
+        const std::string unit = end ? end : "";
+        if (end == since.c_str() || n < 0 || (unit != "d" && unit != "h")) throw Usage("--since takes a number of days or hours (7d, 12h) or all");
+        since_ms = platform::now_ms() - int64_t(n * (unit == "d" ? 86400000.0 : 3600000.0));
+    }
+    const int limit = int(std::clamp<int64_t>(a.num("limit", 3), 0, 100));
+    Value r = lib.errors(since_ms, limit);
+    r.set("catalogue", lib.data());
+    auto groups = [&](const Value& part, const char* key, std::string& t) {
+        for (auto& g : part["groups"].items()) {
+            t += "  " + std::to_string(g["count"].integer()) + "\t" + g[key].str() + "\n";
+            if (g.has("explain")) t += "\t" + g["explain"].str() + "\n";
+            if (g.has("todo")) t += "\twhat to do: " + g["todo"].str() + "\n";
+            for (auto& x : g["examples"].items()) t += "\te.g. " + x.str() + "\n";
+        }
+    };
+    std::string t = "Where things went wrong (catalogue " + lib.data() + ")\n\n";
+    t += "Files that cannot be read: " + std::to_string(r["unreadable"]["count"].integer()) + "\n";
+    groups(r["unreadable"], "cause", t);
+    t += "\nFiles gone: " + std::to_string(r["missing"]["count"].integer()) + (r["missing"]["count"].integer() ? "  (" + r["missing"]["explain"].str() + ")" : "") + "\n";
+    groups(r["missing"], "folder", t);
+    t += "\nThe AI and the face pass: " + std::to_string(r["ai"]["count"].integer()) + " files\n";
+    groups(r["ai"], "cause", t);
+    const Value& lg = r["log"];
+    t += "\nThe log " + lg["file"].str() + (since == "all" ? std::string(", everything") : ", since " + lg["since"].str()) + ": " +
+         std::to_string(lg["count"].integer()) + " entries\n";
+    groups(lg, "cause", t);
+    if (lg["recent"].size()) {
+        t += "  the last ones:\n";
+        for (auto& x : lg["recent"].items()) t += "\t" + x["time"].str() + "  " + x["step"].str() + "  " + x["where"].str() + "  " + x["what"].str() + "\n";
+    }
+    emit(r, t);
+    return 0;
+}
+
 int cmd_doctor(int argc, char** argv) {
     Args a = parse(argc, argv, {}, {});
     Value checks = Value::array();
@@ -553,7 +599,8 @@ int cmd_doctor(int argc, char** argv) {
 
 struct Command { const char* name; const char* summary; const char* usage; };
 const Command kCommands[] = {
-    {"scan", "scan folders into the catalogue (only new and changed files; a content already catalogued, in any folder, is not looked at again; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--no-ai] [--quiet] [--json]"},
+    {"scan", "scan folders into the catalogue (only new and changed files; a content already catalogued, in any folder, is not looked at again; Ctrl+C stops, scan again to go on)", "kairophoto scan <folder>... [--threads N] [--force] [--retry-errors] [--no-ai] [--quiet] [--json]\n"
+              "  --retry-errors: the files that could not be read are tried again (after installing ffmpeg, say)"},
     {"status", "what the catalogue holds: counts, groups, flags, the trash folder", "kairophoto status [--json]"},
     {"ai", "look at the pictures with neural networks (faces, people, landscape, document, food, pet; search); scan does it too",
      "kairophoto ai [--threads N] [--device CPU|GPU|NPU|AUTO|CUDA] [--quiet] [--json]"},
@@ -578,6 +625,8 @@ const Command kCommands[] = {
     {"serve", "the web page on this network (the address it prints carries the access token)", "kairophoto serve [--port 8642] [--host 0.0.0.0] [--no-token]\n"
               "  --no-token: no access token in the address; anyone on this network can open the page and move files to the trash"},
     {"doctor", "check what this machine has: catalogue, trash folder, ffmpeg", "kairophoto doctor [--json]"},
+    {"errors", "where things went wrong: files that cannot be read, files gone, AI failures, the log; by cause, with what to do",
+     "kairophoto errors [--since 7d|12h|all] [--limit 3] [--json]\n  --since: how far back in the log; --limit: examples shown for each cause"},
 };
 
 int help() {
@@ -625,6 +674,7 @@ int main(int argc, char** argv) {
         if (n == "config") return cmd_config(argc, argv);
         if (n == "serve") return cmd_serve(argc, argv);
         if (n == "doctor") return cmd_doctor(argc, argv);
+        if (n == "errors") return cmd_errors(argc, argv);
     } catch (const Usage& e) { return fail(2, "usage", e.what(), cmd->usage); }
     catch (const std::exception& e) { return fail(1, "failed", e.what(), ""); }
     return 0;

@@ -94,7 +94,7 @@ struct FaceTodo { int64_t id; std::string path, ext, thumb, kind; double duratio
 // thresholds, pairs of faces put together are right 100.0% of the time and 98.3% of the pairs that belong together are.
 constexpr float kSamePerson = 0.50f;
 struct FaceRow { float x, y, w, h, conf; std::string emb, crop; };    // the box in parts of the picture; emb packed (pack())
-struct FaceSave { int64_t file_id; std::vector<FaceRow> faces; };
+struct FaceSave { int64_t file_id; std::vector<FaceRow> faces; std::string error; };   // error: why its faces could not be looked for
 // a float vector as 4 bytes of scale and one signed byte a number (CLIP and face descriptions)
 std::string pack(const std::vector<float>& v);
 std::vector<float> unpack(const std::string& packed);
@@ -134,6 +134,7 @@ class Library {
     int mark_missing(int64_t root_id, int64_t scan_ms);
     // takes the files under a folder out of the catalogue, with their faces (their thumbnails: prune_thumbs())
     int64_t forget_under(const std::string& dir);
+    int64_t forget_appledouble();                           // the macOS "._" companion files: out of the catalogue
     int64_t prune_thumbs();                                 // thumbnails and previews no file uses any more: deleted     // files of the root not seen by the scan that started at scan_ms
 
     // duplicates and suggestions over the whole catalogue (classify.cpp); returns the number of groups
@@ -177,6 +178,15 @@ class Library {
     std::string face_crop(int64_t face_id);                 // the key of its picture, "" when there is none
     json::Value stats();
 
+    // The program's own log of what went wrong (errors.cpp): <data>/logs/kairophoto.log, one line each, tab separated:
+    // time, step (scan, ai, faces, web, trash, copies, empty-trash), where (a path, a file "#id" or a page address), what.
+    // Kept under 5 MB (the older half goes to kairophoto.1.log). Never throws.
+    void log(const std::string& step, const std::string& where, const std::string& what);
+    std::string log_path() const;
+    // Where things went wrong, grouped by cause with a plain explanation and examples (errors.cpp): files that cannot be
+    // read, files gone, the AI's and the face pass's failures, and the log since since_ms. {unreadable, missing, ai, log}
+    json::Value errors(int64_t since_ms, int examples);
+
     // Moves files to the trash folder (keeping their path below their root), or back. Each result: {id, ok, path, error}.
     // regroup_after: false when the caller regroups once at the end (trash_copies)
     json::Value trash(const std::vector<int64_t>& ids, bool dry_run, bool regroup_after = true);
@@ -218,6 +228,7 @@ class Library {
     std::string data_;
     std::unique_ptr<Db> db_;
     std::mutex mu_;
+    std::mutex log_mu_;                                     // the log file, written by any thread
 };
 
 json::Value flags_json(uint32_t flags);

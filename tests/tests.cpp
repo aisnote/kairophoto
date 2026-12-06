@@ -395,6 +395,38 @@ int main(int argc, char** argv) {
         ScanReport rd = scan(lib, oa, nullptr);
         CHECK(rd.analysed == 2 && rd.reused == 0);
     }
+    // where things went wrong: a damaged picture, a macOS "._" companion (not a picture), a file gone; the log
+    {
+        const std::string E = dir + platform::native("/E"), data3 = dir + platform::native("/data3");
+        fs::create_directories(E);
+        write_jpeg(E + platform::native("/fine.jpg"), make_picture(800, 600, 61), 90);
+        write_jpeg(E + platform::native("/leaves.jpg"), make_picture(800, 600, 62), 90);
+        { std::string junk(5000, '\x05'); std::string err; platform::write_file_atomic(E + platform::native("/broken.jpg"), junk.data(), junk.size(), err); }
+        { std::string mac(4096, '\0'); std::string err; platform::write_file_atomic(E + platform::native("/._fine.jpg"), mac.data(), mac.size(), err); }
+        Library lib(data3);
+        ScanOptions o; o.roots = {E};
+        ScanReport r = scan(lib, o, nullptr);
+        CHECK(r.listed == 3 && r.appledouble == 1);                                          // "._fine.jpg" left out
+        CHECK(r.errors == 1);
+        fs::remove(E + platform::native("/leaves.jpg"));
+        scan(lib, o, nullptr);
+        const json::Value e = lib.errors(0, 3);
+        CHECK(e["unreadable"]["count"].integer() == 1);
+        const json::Value& g = e["unreadable"]["groups"][size_t(0)];
+        CHECK(g["count"].integer() == 1 && g.has("explain") && g["examples"].size() == 1);
+        std::printf("  errors: %s -> %s\n", g["cause"].str().c_str(), g["explain"].str().c_str());
+        CHECK(g["cause"].str().find(':') != std::string::npos && g["cause"].str().find("broken") == std::string::npos);   // no path in the cause
+        CHECK(e["missing"]["count"].integer() == 1);
+        CHECK(e["log"]["count"].integer() >= 1);                                            // the scan wrote the damaged file down
+        CHECK(e["log"]["recent"].size() >= 1 && e["log"]["recent"][size_t(0)]["step"].str() == "scan");
+        CHECK(platform::exists(lib.log_path()));
+        // a damaged file stays as it is until it changes; --retry-errors looks at it again
+        ScanReport same = scan(lib, o, nullptr);
+        CHECK(same.analysed == 0);
+        o.retry_errors = true;
+        ScanReport again = scan(lib, o, nullptr);
+        CHECK(again.analysed == 1 && again.errors == 1);
+    }
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);

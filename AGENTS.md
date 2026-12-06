@@ -12,6 +12,8 @@ other agents read it directly.
 - First `doctor --json`. If the trash folder is not set, ask where it should be, then `config trash <folder>`. If ffmpeg
   is missing and they have videos, offer `get-ffmpeg.ps1` (Windows) or `./get-ffmpeg.sh` (Linux). On Linux with an
   NVIDIA card, when doctor says the GPU is not usable, offer `./get-cuda.sh` (about 2 GB, no root).
+- When something seems wrong (files missing from the page, no faces, a clean-up that stopped), run `errors --json` and
+  tell the person each cause in plain words with what to do; `scan <folder> --retry-errors` after a fix (ffmpeg installed).
 - A first scan of a large library takes long (the AI looks at every picture: 8 to 10 a second on an older CPU, about
   150 on a recent one, over 1,000 with an NVIDIA GPU on Linux). Start it so that it keeps running and tell them;
   scanning again later only looks at what is new.
@@ -59,6 +61,8 @@ anywhere else: say so plainly before asking.
 | `empty-trash [--all] [--dry-run] [--yes]` | dry run `{files, bytes, copies, copies_bytes}`; else `{checked, deleted, deleted_bytes, skipped[]}`: deletes for good the files in the trash of which an identical file is still kept (checked byte for byte again); `--all`: every file in the trash |
 | `config trash <folder>` / `config show` | `{trash_dir}` / `{catalogue, trash_dir}` |
 | `doctor` | `{ok, checks[{check, ok, detail}]}` |
+| `errors [--since 7d\|12h\|all] [--limit 3]` | where things went wrong, each part `{count, groups[{cause or folder, count, explain?, todo?, examples[]}]}`: `unreadable` (files the scan could not read), `missing` (files gone, by folder), `ai` (the AI's and the face pass's failures), `log` (the program's own log `<catalogue>/logs/kairophoto.log`, plus `recent[{time, step, where, what}]`). Start here when something looks wrong |
+| `scan <folder> --retry-errors` | the files that could not be read are tried again (they are otherwise left until they change), e.g. after installing ffmpeg |
 | `search <text> [--limit N] [filters]` | `{text, searched, files[... score]}`: pictures by what they show (Chinese or English), best first |
 | `ai [--threads N] [--device CPU\|GPU\|NPU\|AUTO\|CUDA]` | `{available, todo, done, errors, seconds, device, models, fallback?}`; `scan` runs it too (unless `--no-ai`) and reports it as `ai`. `fallback`: CUDA was asked but could not be used (why); the CPU did the work |
 | `config device CPU\|GPU\|NPU\|AUTO\|CUDA\|default` | `{ai_device}`; `default` (or none set): NVIDIA graphics (CUDA, Linux build with the CUDA add-on) when usable, else the CPU. GPU/NPU/AUTO: Intel devices through OpenVINO |

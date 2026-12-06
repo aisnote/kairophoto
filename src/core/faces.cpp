@@ -59,6 +59,9 @@ void Library::save_faces(const std::vector<FaceSave>& batch) {
     auto del = db_->prepare("DELETE FROM faces WHERE file_id=?");
     auto ins = db_->prepare("INSERT INTO faces(file_id,x,y,w,h,conf,emb,crop) VALUES(?,?,?,?,?,?,?,?)");
     auto done = db_->prepare("UPDATE files SET face_version=? WHERE id=?");
+    // the reason faces could not be looked for, kept with the AI's (errors()): "faces: ..."; a later success clears it
+    auto fail = db_->prepare("UPDATE files SET ai_error=? WHERE id=?");
+    auto ok = db_->prepare("UPDATE files SET ai_error=NULL WHERE id=? AND ai_error LIKE 'faces: %'");
     for (auto& f : batch) {
         del.bind(1, f.file_id); del.run();
         for (auto& r : f.faces) {
@@ -67,6 +70,8 @@ void Library::save_faces(const std::vector<FaceSave>& batch) {
             ins.run();
         }
         done.bind(1, int64_t(kFaceVersion)); done.bind(2, f.file_id); done.run();
+        if (!f.error.empty()) { fail.bind(1, "faces: " + f.error); fail.bind(2, f.file_id); fail.run(); }
+        else { ok.bind(1, f.file_id); ok.run(); }
     }
     t.commit();
 }

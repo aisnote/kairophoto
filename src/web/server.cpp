@@ -102,6 +102,7 @@ struct CleanupJob {
             } while (after && !stop);
             if (kind == "copies" && done) lib.regroup();
         } catch (const std::exception& e) {
+            lib.log("job", kind, e.what());
             std::lock_guard<std::mutex> l(mu);
             error = e.what();
         }
@@ -161,7 +162,7 @@ int serve(Library& lib, const ServeOptions& opt) {
             for (const char* k : {"suggest", "grouped"}) if (req.get_param_value(k) == "1") f.set(k, true);
             const int limit = req.has_param("limit") ? std::clamp(std::atoi(req.get_param_value("limit").c_str()), 1, 1000) : 300;
             send_json(res, lib.search(text_embedding(lib, req.get_param_value("text")), f, limit));
-        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 500); }
+        } catch (const std::exception& e) { lib.log("web", "/api/search", e.what()); send_json(res, Value::object({{"error", e.what()}}), 500); }
     });
     svr.Get("/api/files", [&](const httplib::Request& req, httplib::Response& res) {
         Value f = Value::object();
@@ -241,6 +242,7 @@ int serve(Library& lib, const ServeOptions& opt) {
             const std::string src = v["status"].str() == "trashed" ? v["trash_path"].str() : v["path"].str();
             std::string err;
             if (!platform::exists(out) && !make_preview(src, v["ext"].str(), v["kind"].str(), out, tools, err)) {
+                lib.log("web", src, "the large picture could not be made: " + err);
                 serve_file(res, lib.thumb_path(key), "image/webp", false);  // the thumbnail rather than nothing
                 return;
             }

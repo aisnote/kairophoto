@@ -71,6 +71,7 @@ Value Library::trash_copies(bool dry_run, int64_t after, int64_t budget_ms, bool
     Value skipped = Value::array();
     auto skip = [&](const Member& x, const std::string& why) {
         if (skipped.size() < kMaxSkipped) skipped.push(Value::object({{"id", x.id}, {"path", x.path}, {"error", why}}));
+        log("copies", x.path, why);
     };
     for (auto it = groups.begin(); it != groups.end(); ++it) {
         auto& m = it->second;
@@ -147,6 +148,7 @@ Value Library::empty_trash(bool all, bool dry_run, int64_t after, int64_t budget
     Value skipped = Value::array();
     auto skip = [&](const Row& r, const std::string& why) {
         if (skipped.size() < kMaxSkipped) skipped.push(Value::object({{"id", r.id}, {"path", r.at}, {"error", why}}));
+        log("empty-trash", r.at, why);
     };
     for (size_t i = 0; i < rows.size(); i++) {
         const Row& r = rows[i];

@@ -65,11 +65,14 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
             const std::string ext = ext_of(e.path);
             const bool photo = is_photo_ext(ext) || is_other_still_ext(ext), video = is_video_ext(ext);
             if (!photo && !video) { rep.skipped_other++; return; }
+            // "._name.jpg": the macOS companion of name.jpg on a non-Mac disk (its metadata), not a picture
+            const size_t slash = e.path.find_last_of(platform::separator());
+            if (e.path.compare(slash == std::string::npos ? 0 : slash + 1, 2, "._") == 0) { rep.appledouble++; return; }
             rep.listed++;
             pr.listed++;
             auto it = known.find(platform::key_of(e.path));
             if (!opt.force && it != known.end() && it->second.size == int64_t(e.size) && it->second.mtime == e.mtime && it->second.version == kAnalysisVersion &&
-                it->second.status != "trashed") {
+                it->second.status != "trashed" && !(opt.retry_errors && it->second.status == "error")) {
                 seen.push_back(it->second.id);
                 if (it->second.created != e.created) created.push_back({it->second.id, e.created});
                 rep.unchanged++;
@@ -92,6 +95,7 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
     for (auto& d : rep.skipped_dirs) rep.forgotten += lib.forget_under(d);
     if (rep.forgotten) lib.prune_thumbs();
     lib.touch_seen(seen, scan_ms);
+    lib.forget_appledouble();                  // the "._" files an older version catalogued
     lib.set_created(created);                  // the first scan with this version fills them in for the whole catalogue
     rep.walk_seconds = since(t0);
     pr.walking = false;
@@ -131,7 +135,11 @@ ScanReport scan(Library& lib, const ScanOptions& opt, const std::function<void(c
         for (auto& f : batch) {
             rep.analysed++;
             if (f.reused_from && f.status == "ok") rep.reused++;
-            if (f.status != "ok") { rep.errors++; if (rep.error_samples.size() < 20) rep.error_samples.push_back({f.path, f.error}); }
+            if (f.status != "ok") {
+                rep.errors++;
+                if (rep.error_samples.size() < 20) rep.error_samples.push_back({f.path, f.error});
+                lib.log("scan", f.path, f.error);
+            }
             else if (f.kind == "video") rep.videos++; else rep.photos++;
         }
         lib.save(batch);

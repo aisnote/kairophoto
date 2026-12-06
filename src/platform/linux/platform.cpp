@@ -166,6 +166,8 @@ void on_interrupt(void (*f)()) {
     }).detach();
 }
 
+std::FILE* open_append(const std::string& path) { return std::fopen(path.c_str(), "ab"); }
+
 bool write_file_atomic(const std::string& path, const void* data, size_t size, std::string& error) {
     const std::string tmp = path + ".tmp" + std::to_string(::gettid());
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);

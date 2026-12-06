@@ -163,6 +163,8 @@ static void (*g_interrupt)() = nullptr;
 static BOOL WINAPI console_handler(DWORD) { if (g_interrupt) { auto f = g_interrupt; g_interrupt = nullptr; f(); return TRUE; } return FALSE; }
 void on_interrupt(void (*f)()) { g_interrupt = f; SetConsoleCtrlHandler(console_handler, TRUE); }
 
+std::FILE* open_append(const std::string& path) { return _wfopen(longw(path).c_str(), L"ab"); }
+
 bool write_file_atomic(const std::string& path, const void* data, size_t size, std::string& error) {
     const std::string tmp = path + ".tmp" + std::to_string(GetCurrentThreadId());
     HANDLE h = CreateFileW(longw(tmp).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

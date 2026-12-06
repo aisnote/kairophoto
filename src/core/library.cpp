@@ -68,6 +68,7 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "face_version", "INTEGER");
     add_column("files", "tiny", "BLOB");                    // tiny(): a 32-pixel picture made from the thumbnail
     db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
+    add_column("files", "ai_error", "TEXT");                // why the AI or the face pass failed on it (errors())
     add_column("files", "created", "INTEGER");               // when the file was written to the disk (keeps the first of copies)
     add_column("trash_log", "copy_of", "INTEGER");          // trash_copies(): the file kept, of which this was a copy
     add_column("trash_log", "deleted_ms", "INTEGER");       // empty_trash(): deleted for good
@@ -251,11 +252,13 @@ void Library::save_ai(const std::vector<AiInfo>& batch) {
     if (batch.empty()) return;
     std::lock_guard<std::mutex> l(mu_);
     Transaction t(*db_);
-    auto s = db_->prepare("UPDATE files SET faces=?, face_area=?, emb=?, ai_labels=?, flags=?, category=?, ai_version=? WHERE id=?");
+    auto s = db_->prepare("UPDATE files SET faces=?, face_area=?, emb=?, ai_labels=?, flags=?, category=?, ai_version=?, ai_error=? WHERE id=?");
     for (auto& a : batch) {
         s.bind(1, int64_t(a.faces)); s.bind(2, a.face_area);
         if (a.embedding.empty()) s.bind_null(3); else s.bind_blob(3, a.embedding);
-        s.bind(4, a.labels); s.bind(5, int64_t(a.flags)); s.bind(6, a.category); s.bind(7, int64_t(kAiVersion)); s.bind(8, a.id);
+        s.bind(4, a.labels); s.bind(5, int64_t(a.flags)); s.bind(6, a.category); s.bind(7, int64_t(kAiVersion));
+        if (a.error.empty()) s.bind_null(8); else s.bind(8, a.error);
+        s.bind(9, a.id);
         s.run();
     }
     t.commit();
@@ -730,7 +733,7 @@ Value Library::trash(const std::vector<int64_t>& ids, bool dry_run, bool regroup
         Value r = Value::object({{"id", id}, {"path", path}, {"to", to}});
         if (dry_run) { r.set("ok", true); out.push(r); continue; }
         std::string err;
-        if (!platform::move_file(path, to, err)) { r.set("ok", false); r.set("error", err); out.push(r); continue; }
+        if (!platform::move_file(path, to, err)) { r.set("ok", false); r.set("error", err); out.push(r); log("trash", path, err); continue; }
         {
             std::lock_guard<std::mutex> l(mu_);
             const int64_t now = platform::now_ms();
@@ -758,7 +761,7 @@ Value Library::restore(const std::vector<int64_t>& ids, bool dry_run) {
         Value r = Value::object({{"id", id}, {"path", path}, {"from", from}});
         if (dry_run) { r.set("ok", !platform::exists(path)); if (platform::exists(path)) r.set("error", "a file is at its place again"); out.push(r); continue; }
         std::string err;
-        if (!platform::move_file(from, path, err)) { r.set("ok", false); r.set("error", err); out.push(r); continue; }
+        if (!platform::move_file(from, path, err)) { r.set("ok", false); r.set("error", err); out.push(r); log("restore", from, err); continue; }
         {
             std::lock_guard<std::mutex> l(mu_);
             db_->prepare("UPDATE files SET status='ok', trash_path=NULL, trashed_ms=NULL WHERE id=?").bind(1, id).run();

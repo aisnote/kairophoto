@@ -3,6 +3,7 @@
 #pragma once
 #include <ctime>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <vector>
@@ -42,6 +43,7 @@ bool read_part(const std::string& path, uint64_t offset, size_t len, std::string
 // Ctrl+C / closing the console: `f` is called (once) instead of the process ending at once
 void on_interrupt(void (*f)());
 bool write_file_atomic(const std::string& path, const void* data, size_t size, std::string& error);   // a temporary, then renamed
+std::FILE* open_append(const std::string& path);                // for adding to its end (binary); nullptr when it cannot be opened
 
 // Moves a file, making the folders it goes into. Across drives it is copied, the copy checked (size) and only then is the
 // original removed. Never overwrites: false when `to` exists.
