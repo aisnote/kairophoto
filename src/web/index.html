@@ -27,6 +27,9 @@ h1 { font-size:17px; margin:0 12px 0 0; }
 .chip b { color:var(--dim); font-weight:normal; margin-left:4px; }
 .chip.on { background:var(--acc); border-color:var(--acc); }
 .chip.on b { color:#dfe9ff; }
+.emptynote { text-align:center; color:var(--dim); padding:48px 16px; line-height:2; }
+.emptynote b { color:var(--text); font-weight:normal; }
+.emptynote button { margin-top:10px; }
 select, input[type=search] { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font:inherit; }
 input[type=search] { width:220px; }
 /* the selection's actions: over the bottom of the files, so that nothing moves when a first file is selected */
@@ -288,11 +291,12 @@ async function loadStats() {
     const v = VIEWS.find(x => x === view);
     const n = !v ? null : v.key === "all" ? stats.all.count : v.key === "photo" ? stats.photos.count : v.key === "video" ? stats.videos.count : (v.stat ? v.stat(stats) || 0 : null);
     const label = v ? v.label : (view.backLabel || "") + (view.crumb ? "：" + view.crumb : "");
-    $("current").innerHTML = esc(label) + (n !== null && n !== undefined ? `<b>${n}${v.unit || ""}</b>` : "");
+    curBase = { label, n, unit:v ? v.unit || "" : "" };
   }
   const m = $("month"), keep = m.value;
   m.innerHTML = `<option value="">${T("全部时间", "All dates")}</option>` + stats.months.map(x => `<option value="${x.month}">${x.month}${T("（", " (")}${x.count}${T("）", ")")}</option>`).join("");
   m.value = keep;
+  paintCurrent();
   $("notice").textContent = stats.trash_dir ? "" : T("提示：还没有设置回收站目录，删除功能不可用。请先运行：kairophoto config trash <目录>",
                                                      "No trash folder is set yet, so nothing can be deleted. First run: kairophoto config trash <folder>");
   if (!stats.ai || !stats.ai.available) { $("qmode").value = "path"; $("qmode").style.display = "none"; $("q").placeholder = T("路径、相机、镜头…", "Path, camera, lens…"); }
@@ -300,6 +304,28 @@ async function loadStats() {
     ` The AI has looked at ${stats.ai.looked_at} of ${stats.all.count}; the rest get their categories and search when it is done (kairophoto ai).`);
 }
 
+// What narrows the list besides the view: the month and the search box (shown in the header and when nothing is found,
+// so that a closed filter panel still says why the list is what it is)
+let curBase = { label:"", n:null, unit:"" }, curShown = null;
+function filterParts() {
+  const parts = [], m = $("month").value, q = $("q").value.trim();
+  if (m) parts.push(m);
+  if (q) parts.push(searching() ? T(`画面像“${q}”`, `looks like “${q}”`) : T(`含“${q}”`, `with “${q}”`));
+  return parts;
+}
+// n: the number the list has now (with filters on, the view's own total would mislead)
+function paintCurrent(n) {
+  const parts = filterParts();
+  if (n !== undefined) curShown = n;
+  const num = parts.length ? curShown : curBase.n;
+  $("current").innerHTML = esc([curBase.label, ...parts].join(" · ")) + (num !== null && num !== undefined ? `<b>${num}${parts.length ? "" : curBase.unit}</b>` : "");
+}
+function emptyNote() {
+  const parts = filterParts(), all = curBase.label && view.key !== "all" ? [curBase.label, ...parts] : parts;
+  if (!all.length) return `<div class="emptynote">${T("这里是空的", "Nothing here")}</div>`;
+  return `<div class="emptynote">${T("没有符合这些条件的：", "Nothing matches: ")}<b>${esc(all.join(" · "))}</b>` +
+    (parts.length ? `<br><button id="clearf">${T("去掉时间和搜索条件", "Clear the date and the search")}</button>` : "") + `</div>`;
+}
 function searching() { return $("qmode").value === "text" && $("q").value.trim() && stats && stats.ai && stats.ai.available; }
 function query(offset, limit = PAGE) {
   if (searching()) {
@@ -324,6 +350,7 @@ function tile(f, i, groupBest) {
 
 async function reload() {
   items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; scroller.scrollTop = 0;
+  curShown = null; paintCurrent();
   gen++; pages = new Map(); fsOne = new Map(); tl = null; $("fslabel").textContent = ""; flat = !(view.events || view.persons || view.places || view.groups);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
@@ -421,7 +448,12 @@ async function startFlat() {
   layoutGrid();
   renderGrid(true);
   done = true;
-  $("more").textContent = searching() ? T(`与“${$("q").value.trim()}”最相近的 ${total} 个（共比较 ${first.searched} 张）`, `The ${total} closest to “${$("q").value.trim()}” (of ${first.searched} compared)`) :
+  paintCurrent(total);
+  if (!total) {
+    $("content").innerHTML = emptyNote();
+    const c = $("clearf"); if (c) c.onclick = () => { $("month").value = ""; $("q").value = ""; reload(); };
+  }
+  $("more").textContent = !total ? "" : searching() ? T(`与“${$("q").value.trim()}”最相近的 ${total} 个（共比较 ${first.searched} 张）`, `The ${total} closest to “${$("q").value.trim()}” (of ${first.searched} compared)`) :
     (total ? T(`共 ${total} 个，${gb(flatBytes)}`, `${total} in all, ${gb(flatBytes)}`) : T("这里是空的", "Nothing here"));
 }
 // ------------------------------------------------------------------------------------------------ the months of the list
