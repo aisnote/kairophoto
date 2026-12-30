@@ -50,13 +50,12 @@ written in simplified characters with OpenCC's character table (Apache-2.0, http
 The data is provided "as is" without warranty or any representation of accuracy, timeliness or completeness.
 EOF
 
-cat > "$OUT/LICENSE.txt" <<EOF
-KairoPhoto $V for Windows (64-bit) - binary distribution
-Copyright (c) 2026 the KairoPhoto authors. All rights reserved.
-
-You may use this program. No source code of KairoPhoto is provided. It comes with no warranty of any kind.
-The third-party components inside it, and their licenses, are listed in THIRD_PARTY_NOTICES.txt.
-EOF
+{
+  echo "KairoPhoto $V for Windows (64-bit). The source code: https://github.com/aisnote/kairophoto"
+  echo "The third-party components inside it, and their licenses, are listed in THIRD_PARTY_NOTICES.txt."
+  echo
+  cat "$ROOT/LICENSE"
+} > "$OUT/LICENSE.txt"
 cat > "$OUT/THIRD_PARTY_NOTICES.txt" <<EOF
 Third-party software in KairoPhoto $V for Windows
 =================================================
