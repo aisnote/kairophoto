@@ -112,6 +112,14 @@ main { padding:12px 16px 60px; }
 #jobrow .jobbar { display:block; position:absolute; left:0; right:0; bottom:0; height:3px; background:transparent; }
 #jobrow .jobbar i { display:block; height:100%; background:var(--acc); }
 #side a { color:var(--acc); text-decoration:none; }
+#ask { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:30; padding:16px; }
+#ask.on { display:flex; }
+#ask .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; max-width:440px; width:100%; }
+#ask .msg { white-space:pre-wrap; word-break:break-word; line-height:1.45; }
+#ask label { display:flex; align-items:center; gap:8px; margin-top:14px; color:var(--dim); cursor:pointer; }
+#ask input { width:18px; height:18px; }
+#ask .btns { display:flex; justify-content:flex-end; gap:10px; margin-top:16px; }
+#ask .btns button { padding:6px 16px; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
 #vbar { display:none; }
 /* the flat lists: only the rows on screen exist; the grid is as tall as all of them */
@@ -178,7 +186,7 @@ main { padding:12px 16px 60px; }
     <button id="ftoggle">筛选 ▾</button>
   </div>
   <div id="filters">
-  <div class="row"><span id="summary"></span><span style="flex:1"></span><select id="lang" title="语言 / Language"><option value="zh">中文</option><option value="en">English</option></select></div>
+  <div class="row"><span id="summary"></span><span style="flex:1"></span><label id="trashaskl" style="display:none;align-items:center;gap:6px;color:var(--dim)"><input type="checkbox" id="trashask"><span id="trashaskt">移到回收站前先问</span></label><select id="lang" title="语言 / Language"><option value="zh">中文</option><option value="en">English</option></select></div>
   <div class="row">
     <select id="month"><option value="">全部时间</option></select>
     <select id="qmode" title="搜索方式"><option value="text">按画面</option><option value="path">按文件名</option></select>
@@ -211,6 +219,9 @@ main { padding:12px 16px 60px; }
   <div id="vbar"><button id="vinfo">信息</button><a id="vdl" href="#"><button>下载</button></a><span style="flex:1"></span><button id="vact" class="danger">移到回收站</button></div>
 </div>
 <div id="toast"></div>
+<div id="ask"><div class="box"><div class="msg" id="askmsg"></div>
+  <label><input type="checkbox" id="asknever"><span id="asknevert">以后不再提醒</span></label>
+  <div class="btns"><button id="askno">取消</button><button id="askok" class="primary">确定</button></div></div></div>
 <div id="fs" title="拖动快速滚动"><svg viewBox="0 0 16 26"><path d="M3 9.5 8 4.5 13 9.5M3 16.5 8 21.5 13 16.5"/></svg></div><div id="fslabel"></div><div id="fsyears"></div><div id="fsrange"></div>
 <script>
 "use strict";
@@ -482,6 +493,48 @@ async function loadTimeline() {
       fsUpdate();
     }
   } catch (e) {}
+}
+// Files that left a flat list (moved to the trash, restored): taken out where they are, without asking the server for
+// the list again. The tiles on screen stay (with their pictures), the ones after move up, the place on the page stays.
+function dropFromList(ids) {
+  const gone = new Set(ids), idx = [];
+  for (let i = 0; i < items.length; i++) if (items[i] && gone.has(items[i].id)) idx.push(i);
+  if (!idx.length) return;
+  const vg = $("content").querySelector(".vgrid");
+  const top = vg ? topIn(vg) : 0, off = SY() - top;
+  const first = vg && off > 0 && total ? indexAtY(off) : -1, dy = first >= 0 ? off - tileXY(first)[1] : 0;
+  const shift = i => { let lo = 0, hi = idx.length; while (lo < hi) { const m = (lo + hi) >> 1; if (idx[m] < i) lo = m + 1; else hi = m; } return lo; };
+  for (let n = idx.length - 1; n >= 0; n--) {             // from the end: the months' starts before it stay right
+    const i = idx[n];
+    if (tl) { const k = last(tl.starts, s => s <= i); for (let m = k + 1; m < tl.starts.length; m++) tl.starts[m]--; }
+    flatBytes -= items[i].size || 0;
+    items.splice(i, 1);
+  }
+  total = Math.max(0, total - idx.length);
+  items.length = total;
+  gen++; pages = new Map(); fsOne = new Map();             // pages now start elsewhere: the gaps fetch their files anew
+  const kept = new Map();
+  for (const [i, el] of tiles) {
+    if (gone.has(+el.dataset.id)) { el.remove(); continue; }
+    const j = i - shift(i);
+    if (el.dataset.i !== undefined) el.dataset.i = j;
+    kept.set(j, el);
+  }
+  tiles = kept;
+  paintCurrent(total);
+  if (!total) { $("content").innerHTML = emptyNote(); $("more").textContent = ""; fsUpdate(); return; }
+  layoutGrid();
+  tiles.forEach((el, i) => placeTile(el, i));
+  if (first >= 0) { const j = Math.min(total - 1, first - shift(first)); scroller.scrollTop = top + tileXY(j)[1] + dy; }
+  renderGrid(true);
+  if (!searching()) $("more").textContent = T(`共 ${total} 个，${gb(flatBytes)}`, `${total} in all, ${gb(flatBytes)}`);
+  fsUpdate();
+}
+// after a move: the counts at the top in the background; a flat list loses the files where they are, the others are
+// built again
+async function afterMove(movedIds) {
+  if (flat) { dropFromList(movedIds); loadStats().catch(() => {}); }
+  else { await loadStats(); await reload(); }
 }
 function monthAt(i) {
   if (!tl) return "";
@@ -806,7 +859,36 @@ const phone = matchMedia("(max-width: 760px)");
   $("restore").textContent = "Restore"; $("trash").textContent = "Move to trash";
   $("vinfo").textContent = "Info"; $("vdl").querySelector("button").textContent = "Download"; $("vact").textContent = "Move to trash";
   $("fs").title = "Drag to scroll fast";
+  $("asknevert").textContent = "Don't ask again"; $("askno").textContent = "Cancel"; $("askok").textContent = "OK";
+  $("trashaskt").textContent = "Ask before moving to trash";
 })();
+// "move to trash" asks first unless the person ticked "don't ask again" (kept on this device); the filters panel
+// shows a box to turn the question back on once it is off
+const trashAskOff = () => { try { return localStorage.getItem("kp.trashAsk") === "0"; } catch (e) { return false; } };
+function showTrashAsk() { $("trashaskl").style.display = trashAskOff() ? "flex" : "none"; $("trashask").checked = !trashAskOff(); }
+$("trashask").onchange = () => {
+  try { if ($("trashask").checked) localStorage.removeItem("kp.trashAsk"); else localStorage.setItem("kp.trashAsk", "0"); } catch (e) {}
+};
+showTrashAsk();
+// a question with OK / Cancel and, when `never` is given, a "don't ask again" box; resolves to {ok, never}
+function ask(msg, never) {
+  return new Promise(done => {
+    $("askmsg").textContent = msg;
+    $("asknever").checked = false;
+    $("asknever").parentElement.style.display = never ? "flex" : "none";
+    $("ask").classList.add("on");
+    const end = ok => {
+      $("ask").classList.remove("on");
+      $("askok").onclick = $("askno").onclick = $("ask").onclick = document.onkeydown = null;
+      done({ ok, never: ok && $("asknever").checked });
+    };
+    $("askok").onclick = () => end(true);
+    $("askno").onclick = () => end(false);
+    $("ask").onclick = e => { if (e.target === $("ask")) end(false); };
+    document.onkeydown = e => { if (e.key === "Escape") end(false); else if (e.key === "Enter") end(true); };
+    $("askok").focus();
+  });
+}
 function setFilters(open) {
   $("filters").classList.toggle("closed", !open);
   $("ftoggle").textContent = open ? T("收起 ▴", "Close ▴") : T("筛选 ▾", "Filters ▾");
@@ -847,13 +929,17 @@ async function doTrash(ids) {
   if (!ids.length) return;
   if (!stats.trash_dir) { toast(T("还没有设置回收站目录：kairophoto config trash <目录>", "No trash folder yet: kairophoto config trash <folder>")); return; }
   const bytes = items.filter(f => f && ids.includes(f.id)).reduce((a, f) => a + f.size, 0);
-  if (!confirm(T(`把 ${ids.length} 个文件（${gb(bytes)}）移到回收站目录？\n${stats.trash_dir}\n\n原文件会被移走，可以在“回收站”里恢复。`,
-                 `Move ${ids.length} files (${gb(bytes)}) to the trash folder?\n${stats.trash_dir}\n\nThe files are moved there; "Trash" brings them back.`))) return;
+  if (!trashAskOff()) {
+    const a = await ask(T(`把 ${ids.length} 个文件（${gb(bytes)}）移到回收站目录？\n${stats.trash_dir}\n\n原文件会被移走，可以在“回收站”里恢复。`,
+                          `Move ${ids.length} files (${gb(bytes)}) to the trash folder?\n${stats.trash_dir}\n\nThe files are moved there; "Trash" brings them back.`), true);
+    if (!a.ok) return;
+    if (a.never) { try { localStorage.setItem("kp.trashAsk", "0"); } catch (e) {} showTrashAsk(); }
+  }
   try {
     const r = await api("/api/trash", { ids });
     const ok = r.results.filter(x => x.ok).length, bad = r.results.filter(x => !x.ok);
     toast(T(`已移到回收站 ${ok} 个`, `${ok} moved to the trash`) + (bad.length ? T(`，${bad.length} 个失败：${bad[0].error}`, `, ${bad.length} failed: ${bad[0].error}`) : ""));
-    ids.forEach(id => sel.delete(id)); refreshSel(); closeView(); await loadStats(); await reload();
+    ids.forEach(id => sel.delete(id)); refreshSel(); closeView(); await afterMove(r.results.filter(x => x.ok).map(x => x.id));
   } catch (e) { toast(T("失败：", "Failed: ") + e.message); }
 }
 async function doRestore(ids) {
@@ -862,7 +948,7 @@ async function doRestore(ids) {
     const r = await api("/api/restore", { ids });
     const ok = r.results.filter(x => x.ok).length, bad = r.results.filter(x => !x.ok);
     toast(T(`已恢复 ${ok} 个`, `${ok} restored`) + (bad.length ? T(`，${bad.length} 个失败：${bad[0].error}`, `, ${bad.length} failed: ${bad[0].error}`) : ""));
-    ids.forEach(id => sel.delete(id)); refreshSel(); closeView(); await loadStats(); await reload();
+    ids.forEach(id => sel.delete(id)); refreshSel(); closeView(); await afterMove(r.results.filter(x => x.ok).map(x => x.id));
   } catch (e) { toast(T("失败：", "Failed: ") + e.message); }
 }
 
@@ -1116,7 +1202,7 @@ $("close").onclick = closeView;
 $("prev").onclick = () => open(cur - 1);
 $("next").onclick = () => { if (cur + 1 >= items.length && !flat) more().then(() => open(cur + 1)); else open(cur + 1); };
 document.addEventListener("keydown", e => {
-  if (cur < 0) return;
+  if (cur < 0 || $("ask").classList.contains("on")) return;
   if (e.key === "Escape") closeView();
   else if (e.key === "ArrowLeft") $("prev").onclick();
   else if (e.key === "ArrowRight") $("next").onclick();
