@@ -19,7 +19,7 @@ ADDON=kairophoto-linux-x64-cuda-$V
 D=$ROOT/dist/$NAME
 A=$ROOT/dist/$ADDON
 for x in "$D" "$A" "$D.tar.xz" "$A.tar.xz"; do [ ! -e "$x" ] || { echo "$x is there already: move it away first"; exit 1; }; done
-mkdir -p "$D/lib" "$D/models/clip" "$D/models/face" "$D/licenses" "$A/lib" "$A/models/clip"
+mkdir -p "$D/lib" "$D/models/clip" "$D/models/face" "$D/models/person" "$D/licenses" "$A/lib" "$A/models/clip"
 
 # the program: its libraries in lib/ beside it, nothing else on the search path
 cp "$OUT/build/kairophoto" "$D/"
@@ -35,7 +35,8 @@ cp -L "$STAGE/onnxruntime/lib/libonnxruntime.so" "$D/lib/libonnxruntime.so.1"
 cp -L "$STAGE/onnxruntime/lib/libonnxruntime_providers_shared.so" "$D/lib/"
 cp "$MODELS"/clip/{image.xml,image.bin,text.xml,text.bin,vocab.txt} "$D/models/clip/"
 for m in face-detection-retail-0004 landmarks-regression-retail-0009 face-reidentification-retail-0095; do cp "$MODELS/face/$m".{xml,bin} "$D/models/face/"; done
-cp "$MODELS/places.tsv" "$D/models/"
+cp "$MODELS/person/person-detection-0202".{xml,bin} "$D/models/person/"
+cp "$MODELS/places.tsv" "$MODELS/cities.tsv" "$MODELS/world.json" "$D/models/"
 
 # the add-on: ONNX Runtime's CUDA provider (it finds NVIDIA's libraries in lib/cuda, where get-cuda.sh puts them, or
 # on the system) and the image encoder for it
@@ -100,9 +101,12 @@ lib/libonnxruntime*: ONNX Runtime 1.32.0 (MIT, https://github.com/microsoft/onnx
 models/clip: Chinese-CLIP ViT-B/16 (OFA-Sys/chinese-clip-vit-base-patch16, Apache-2.0,
   https://github.com/OFA-Sys/Chinese-CLIP), converted to OpenVINO's format with 8-bit weights (and, in the CUDA
   add-on, to ONNX with 16-bit weights).
-models/face: face-detection-retail-0004, landmarks-regression-retail-0009 and face-reidentification-retail-0095 (Open
+models/face and models/person: face-detection-retail-0004, landmarks-regression-retail-0009,
+  face-reidentification-retail-0095 and person-detection-0202 (Open
   Model Zoo, Apache-2.0, https://github.com/openvinotoolkit/open_model_zoo).
-models/places.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified
+models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
+  https://www.naturalearthdata.com/), made by tools/make_world.py.
+models/places.tsv and models/cities.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified
   characters with OpenCC's table (Apache-2.0); see licenses/GeoNames-CC-BY-4.0.txt.
 
 ffmpeg and ffprobe are not included: get-ffmpeg.sh downloads an LGPL build (BtbN/FFmpeg-Builds) into ffmpeg/.

@@ -48,6 +48,8 @@ struct Engine {
     std::unique_ptr<ai::Clip> clip;
     std::unique_ptr<ai::FaceDetector> faces;
     std::unique_ptr<ai::FaceEmbedder> embedder;     // when its models are there
+    std::unique_ptr<ai::PersonDetector> persons;    // when its model is there (models/person)
+    std::mutex persons_mu;                          // one picture at a time
     std::string models, device;
 };
 std::mutex g_engine_mu;
@@ -76,6 +78,8 @@ Engine& engine(Library& lib, const std::string& device) {
     e->faces = std::make_unique<ai::FaceDetector>(models + platform::native("/face/face-detection-retail-0004.xml"), device, cache);
     if (platform::exists(models + platform::native("/face/face-reidentification-retail-0095.xml")) && platform::exists(models + platform::native("/face/landmarks-regression-retail-0009.xml")))
         e->embedder = std::make_unique<ai::FaceEmbedder>(models + platform::native("/face"), device, cache);
+    if (platform::exists(models + platform::native("/person/person-detection-0202.xml")))
+        e->persons = std::make_unique<ai::PersonDetector>(models + platform::native("/person/person-detection-0202.xml"), device, cache);
     e->models = models;
     e->device = device;
     g_engine = std::move(e);
@@ -211,6 +215,18 @@ AiReport ai_status(Library& lib) {
 }
 
 std::vector<float> text_embedding(Library& lib, const std::string& text) { return engine(lib, device_of(lib, "")).clip->text(text); }
+
+int shows_people(Library& lib, const std::string& path, const std::string& ext) {
+    if (!ai::available()) return -2;
+    Engine* e = nullptr;
+    try { e = &engine(lib, device_of(lib, "")); } catch (...) { return -2; }
+    if (!e->persons) return -2;
+    std::string bytes, err;
+    Decoded d;
+    if (!platform::read_file(path, bytes, err) || !decode_small(ext, bytes, 1600, d, err)) return -1;
+    std::lock_guard<std::mutex> l(e->persons_mu);
+    return e->persons->count(d.img) > 0 ? 1 : 0;
+}
 
 // device CUDA that fell back to the CPU: said so in the report
 static void note_fallback(AiReport& rep) {

@@ -55,6 +55,18 @@ class FaceDetector {
     std::unique_ptr<Net> net_;
 };
 
+// person-detection-0202 (Open Model Zoo): people, whole or in part, from any side (also from behind, far away), at 512 x 512
+class PersonDetector {
+  public:
+    PersonDetector(const std::string& xml, const std::string& device, const std::string& cache);
+    // people found in the whole picture, else in its four quarters (each 3/5 of it, overlapping: a small figure far away
+    // is found there); 0: nobody
+    int count(const Image& img, float min_confidence = 0.4f);
+  private:
+    int run(const Image& img, float min_confidence);
+    std::unique_ptr<Net> net_;
+};
+
 // Who a face is: landmarks-regression-retail-0009 finds the eyes, nose and mouth corners, the face is turned and scaled
 // so that they sit where they should, and face-reidentification-retail-0095 (Open Model Zoo) gives a 256-number
 // description; two faces of one person have descriptions close together (cosine similarity).

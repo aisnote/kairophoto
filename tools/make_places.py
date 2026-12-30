@@ -8,6 +8,9 @@ names are written in simplified characters (GeoNames mixes both).
 
 places.tsv, one place a line: latitude, longitude, name, Chinese name, state, country code; then lines "#C code name
 Chinese name" for the countries.
+
+cities.tsv, the same with the population last, for the cities of 300 000 people or more (not the parts of a city,
+GeoNames' PPLX): the journey film names a stop after the largest one near it ("Tokyo" rather than the district).
 """
 import os, sys, zipfile
 
@@ -59,20 +62,29 @@ def main(src, out, ts=None):
         f = line.rstrip("\n").split("\t")
         if len(f) > 4:
             countries[f[0]] = f[4]
-    rows = []
+    rows, cities = [], []
     text = zipfile.ZipFile(os.path.join(src, "cities1000.zip")).read("cities1000.txt").decode("utf-8")
     for line in text.splitlines():
         f = line.split("\t")
         zh = simple(next((a for a in f[3].split(",") if cjk(a)), ""))
         name = f[2] or f[1]                         # the ASCII name: no fonts needed
-        rows.append("%.4f\t%.4f\t%s\t%s\t%s\t%s" % (float(f[4]), float(f[5]), name, zh, admin.get(f[8] + "." + f[10], ""), f[8]))
+        row = "%.4f\t%.4f\t%s\t%s\t%s\t%s" % (float(f[4]), float(f[5]), name, zh, admin.get(f[8] + "." + f[10], ""), f[8])
+        rows.append(row)
+        pop = int(f[14] or 0)
+        if pop >= 300000 and f[7] != "PPLX":
+            cities.append(row + "\t%d" % pop)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "places.tsv"), "w", encoding="utf-8", newline="\n") as o:
         o.write("# GeoNames (CC BY 4.0, https://www.geonames.org/): places of 1000 people or more\n")
         for c, n in sorted(countries.items()):
             o.write("#C\t%s\t%s\t%s\n" % (c, n, ZH_COUNTRY.get(c, "")))
         o.write("\n".join(rows) + "\n")
-    print(len(rows), "places,", sum(1 for r in rows if r.split("\t")[3]), "with a Chinese name")
+    with open(os.path.join(out, "cities.tsv"), "w", encoding="utf-8", newline="\n") as o:
+        o.write("# GeoNames (CC BY 4.0, https://www.geonames.org/): cities of 300 000 people or more, population last\n")
+        for c, n in sorted(countries.items()):
+            o.write("#C\t%s\t%s\t%s\n" % (c, n, ZH_COUNTRY.get(c, "")))
+        o.write("\n".join(cities) + "\n")
+    print(len(rows), "places,", sum(1 for r in rows if r.split("\t")[3]), "with a Chinese name;", len(cities), "cities")
 
 
 if __name__ == "__main__":

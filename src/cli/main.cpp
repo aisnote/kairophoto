@@ -11,6 +11,7 @@
 #include "ai/net.hpp"
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
+#include "core/journey.hpp"
 #include "core/library.hpp"
 #include "core/places.hpp"
 #include "core/scan.hpp"
@@ -288,6 +289,61 @@ int cmd_events(int argc, char** argv) {
     t += std::to_string(e["events"].integer()) + " events of " + std::to_string(a.num("min", 3)) + " files or more; "
          "kairophoto query --event ID --sort oldest lists one\n";
     emit(e, t);
+    return 0;
+}
+
+// the journey film: the stops of the last years; with --video, rendered by KairoFrame
+int cmd_journey(int argc, char** argv) {
+    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video"},
+                   {"show-home", "with-people", "no-photos", "no-brand"});
+    Library lib = open_library(a);
+    JourneyOptions o;
+    o.months = a.has("months") ? int(a.num("months", 60)) : int(a.num("years", 5) * 12);
+    o.from = a.get("from");
+    o.to = a.get("to");
+    if (!o.to.empty() && o.from.empty()) throw Usage("--to needs --from");
+    o.min_photos = int(std::max<int64_t>(1, a.num("min", 10)));
+    o.max_stops = int(std::clamp<int64_t>(a.num("max", 0), 0, 60));
+    o.hide_home = !a.has("show-home");
+    o.no_people = !a.has("with-people");
+    Value j = journey(lib, o);
+    std::string t;
+    for (auto& s : j["stops"].items())
+        t += s["start"].str() + " .. " + s["end"].str() + "  " + std::to_string(s["pictures"].integer()) + " pictures  " + s["place"].str() + "\n";
+    t += std::to_string(j["stops"].size()) + " stops (" + std::to_string(j["found"].integer()) + " found) " + j["from"].str() + " .. " + j["to"].str() +
+         ", " + std::to_string(j["cities"].integer()) + " cities, " + std::to_string(j["countries"].integer()) + " countries" +
+         (o.hide_home ? "; where you live is left out (--show-home keeps it)" : "") + "\n";
+    if (!a.has("video") && !a.has("project")) {
+        emit(j, t + "kairophoto journey --video journey.mp4 makes the film (KairoFrame renders it)\n");
+        return 0;
+    }
+    JourneyFilm film;
+    film.lang = a.get("lang", "zh");
+    if (film.lang != "zh" && film.lang != "en") throw Usage("--lang zh or en");
+    const std::string size = a.get("size", "1080x1920");
+    if (std::sscanf(size.c_str(), "%dx%d", &film.width, &film.height) != 2 || film.width < 320 || film.height < 320 || film.width > 3840 || film.height > 3840)
+        throw Usage("--size WIDTHxHEIGHT, like 1080x1920 (9:16), 1080x1080 or 1920x1080");
+    film.seconds = double(a.num("seconds", 0));
+    film.photos = !a.has("no-photos");
+    film.brand = !a.has("no-brand");
+    const std::string sep = platform::native("/");
+    const std::string dir = a.has("project") ? platform::absolute(a.get("project"))
+                                              : lib.data() + sep + "journey" + sep + "film-" + j["from"].str() + "-" + j["to"].str();
+    std::string err;
+    const double seconds = write_journey_project(lib, j, film, find_tools(), dir, err);
+    if (seconds < 0) throw std::runtime_error(err);
+    j.set("project", dir);
+    j.set("seconds", seconds);
+    if (a.has("video")) {
+        const std::string out = platform::absolute(a.get("video"));
+        const std::string poster = out.substr(0, out.find_last_of('.')) + ".png";
+        if (!render_journey(dir, out, poster, seconds, err)) throw std::runtime_error(err);
+        j.set("video", out);
+        j.set("poster", poster);
+        if (!err.empty()) j.set("warning", err);
+        t += "the film: " + out + " (" + std::to_string(int(seconds)) + " s), its picture: " + poster + "\n";
+    } else t += "the project: " + dir + " (kairoframe render " + dir + " makes the film)\n";
+    emit(j, t);
     return 0;
 }
 
@@ -618,6 +674,15 @@ const Command kCommands[] = {
     {"people", "persons: the faces sorted by who they are (name, merge, hide them)",
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
+    {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
+     "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
+     "                   [--video film.mp4 | --project DIR] [--lang zh|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
+     "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
+     "  --from/--to: whole months (2021-03) or years (2021), both included; without --to: up to this month\n"
+     "  --min: pictures a stop needs; --max: stops at most (default 16 for 5 years, 24 for 10; whole trips, every year's largest first, then by size)\n"
+     "  --show-home: where you live (each year, the place of most days with pictures) is left out unless this is given\n"
+     "  --with-people: photos of the stops may show people (without it: only photos with no face and no person found)\n"
+     "  --video: renders the film (and a picture of its end, .png beside it) with KairoFrame; --project: only writes its folder"},
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested | --copies [--dry-run] [--yes] [--json]\n"
               "  --copies: every extra exact copy, each compared byte for byte with the copy kept before it moves"},
@@ -670,6 +735,7 @@ int main(int argc, char** argv) {
         if (n == "explain") return cmd_explain(argc, argv);
         if (n == "events") return cmd_events(argc, argv);
         if (n == "places") return cmd_places(argc, argv);
+        if (n == "journey") return cmd_journey(argc, argv);
         if (n == "people") return cmd_people(argc, argv);
         if (n == "trash") return cmd_trash(argc, argv, true);
         if (n == "restore") return cmd_trash(argc, argv, false);

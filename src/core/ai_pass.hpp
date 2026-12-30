@@ -35,6 +35,9 @@ AiReport ai_pass(Library& lib, const AiOptions& opt, const std::function<void(co
 
 // Text search: the CLIP text encoder, loaded once per process. Throws when there is no AI.
 std::vector<float> text_embedding(Library& lib, const std::string& text);
+// Whether a photo shows anyone, from the side, from behind or far away too (person-detection-0202 on the picture decoded
+// at about 1600 px, whole and by quarters): 1 yes, 0 nobody, -1 it cannot be read, -2 no person model or no AI runtime
+int shows_people(Library& lib, const std::string& path, const std::string& ext);
 // what ai_pass would say about the AI: available, models folder, device (for doctor and status)
 AiReport ai_status(Library& lib);
 

@@ -12,7 +12,7 @@ BUILD=${BUILD:-$ROOT/build-release}
 NAME=kairophoto-win64-$V
 OUT=$ROOT/dist/$NAME
 rm -rf "$OUT"
-mkdir -p "$OUT/models/clip" "$OUT/models/face" "$OUT/licenses"
+mkdir -p "$OUT/models/clip" "$OUT/models/face" "$OUT/models/person" "$OUT/licenses"
 
 cp "$BUILD/kairophoto.exe" "$OUT/"
 strip "$OUT/kairophoto.exe"
@@ -22,7 +22,8 @@ for d in openvino_c openvino openvino_intel_cpu_plugin openvino_intel_gpu_plugin
 for d in tbb12 tbbbind_2_5 tbbmalloc; do cp "$OPENVINO/3rdparty/tbb/bin/$d.dll" "$OUT/"; done
 cp "$MODELS"/clip/{image.xml,image.bin,text.xml,text.bin,vocab.txt} "$OUT/models/clip/"
 for m in face-detection-retail-0004 landmarks-regression-retail-0009 face-reidentification-retail-0095; do cp "$MODELS/face/$m".{xml,bin} "$OUT/models/face/"; done
-cp "$MODELS/places.tsv" "$OUT/models/"
+cp "$MODELS/person/person-detection-0202".{xml,bin} "$OUT/models/person/"
+cp "$MODELS/places.tsv" "$MODELS/cities.tsv" "$MODELS/world.json" "$OUT/models/"
 cp "$ROOT/tools/get-ffmpeg.ps1" "$OUT/"
 
 # licenses of what is inside
@@ -75,9 +76,12 @@ openvino*.dll, tbb*.dll: OpenVINO 2026.4.1 (Apache-2.0, https://github.com/openv
 
 models/clip: Chinese-CLIP ViT-B/16 (OFA-Sys/chinese-clip-vit-base-patch16, Apache-2.0,
   https://github.com/OFA-Sys/Chinese-CLIP), converted to OpenVINO's format with 8-bit weights.
-models/face: face-detection-retail-0004, landmarks-regression-retail-0009 and face-reidentification-retail-0095 (Open
+models/face and models/person: face-detection-retail-0004, landmarks-regression-retail-0009,
+  face-reidentification-retail-0095 and person-detection-0202 (Open
   Model Zoo, Apache-2.0, https://github.com/openvinotoolkit/open_model_zoo).
-models/places.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified
+models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
+  https://www.naturalearthdata.com/), made by tools/make_world.py.
+models/places.tsv and models/cities.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified
   characters with OpenCC's table (Apache-2.0); see licenses/GeoNames-CC-BY-4.0.txt.
 
 ffmpeg.exe and ffprobe.exe are not included: get-ffmpeg.ps1 downloads an LGPL build (BtbN/FFmpeg-Builds) into ffmpeg\.

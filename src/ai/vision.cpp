@@ -227,6 +227,37 @@ Faces FaceDetector::detect(const Image& img, float min_conf) {
     return f;
 }
 
+PersonDetector::PersonDetector(const std::string& xml, const std::string& device, const std::string& cache) : net_(std::make_unique<Net>(xml, device, cache)) {}
+
+int PersonDetector::run(const Image& img, float min_conf) {
+    const int S = 512;                                             // 512 x 512, stretched
+    const std::vector<float> px = bgr_planes(resize_exact(img, S, S));
+    auto out = net_->run({Tensor{Tensor::F32, {1, 3, S, S}, px.data()}});
+    const auto& d = out.at(0);                                     // 200 x [image, label, confidence, x0, y0, x1, y1]
+    int n = 0;
+    for (size_t i = 0; i + 7 <= d.size(); i += 7) {
+        if (d[i] < 0) break;                                       // the list ends with -1
+        if (d[i + 2] >= min_conf && d[i + 5] > d[i + 3] && d[i + 6] > d[i + 4]) n++;
+    }
+    return n;
+}
+
+int PersonDetector::count(const Image& img, float min_conf) {
+    int n = run(img, min_conf);
+    if (n || img.w < 400 || img.h < 400) return n;
+    const int w = img.w * 3 / 5, h = img.h * 3 / 5;
+    for (int q = 0; q < 4 && !n; q++) {
+        const int x0 = (q & 1) ? img.w - w : 0, y0 = (q & 2) ? img.h - h : 0;
+        Image part;
+        part.w = w; part.h = h;
+        part.rgb.resize(size_t(w) * h * 3);
+        for (int y = 0; y < h; y++)
+            std::copy_n(&img.rgb[(size_t(y0 + y) * img.w + x0) * 3], size_t(w) * 3, &part.rgb[size_t(y) * w * 3]);
+        n += run(part, min_conf);
+    }
+    return n;
+}
+
 FaceEmbedder::FaceEmbedder(const std::string& dir, const std::string& device, const std::string& cache)
     : landmarks_(std::make_unique<Net>(dir + platform::native("/landmarks-regression-retail-0009.xml"), device, cache)),
       reid_(std::make_unique<Net>(dir + platform::native("/face-reidentification-retail-0095.xml"), device, cache)) {}

@@ -19,6 +19,7 @@ Start:
 
 The catalogue lives in %LOCALAPPDATA%\KairoPhoto (--data to choose another). kairophoto doctor checks everything. kairophoto errors shows what went wrong, by cause.
   kairophoto people / events / places / dupes / search "sunset at the beach"
+  kairophoto journey --video journey.mp4   the last 5 years of trips as an animated map, for social media (needs KairoFrame)
   kairophoto trash --copies --dry-run    every extra exact copy (each checked byte for byte first); then --yes to move them
   kairophoto empty-trash --dry-run       delete for good the copies in the trash (--all: everything); then --yes
 
@@ -44,6 +45,7 @@ To drive it from your phone: claude remote-control (see https://aisnote.github.i
 
 目录库在 %LOCALAPPDATA%\KairoPhoto（可用 --data 指定）。kairophoto doctor 检查一切是否就绪。kairophoto errors 按原因列出哪里出了错。
   kairophoto people / events / places / dupes / search "海边的日落"
+  kairophoto journey --video 旅程.mp4       过去 5 年的旅行做成地图动画，可以发社交媒体（需要安装 KairoFrame）
   kairophoto trash --copies --dry-run    所有多余的完全相同副本（移动前逐字节核对）；确认后加 --yes 移到回收站
   kairophoto empty-trash --dry-run       永久删除回收站里的重复副本（--all：全部）；确认后加 --yes
 

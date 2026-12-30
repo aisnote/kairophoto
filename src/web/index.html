@@ -986,6 +986,7 @@ const jobRunning = () => !!(job && job.running);
 async function renderActions() {
   const a = $("actions");
   a.innerHTML = "";
+  if (view.places) { journeyPanel(a); return; }
   const copiesView = ["exact", "similar", "suggest"].includes(view.key);
   if (!stats || !stats.trash_dir || (!copiesView && view.key !== "trashed")) return;
   const busy = jobRunning() ? ` disabled title="${T("后台正在进行，见页面顶部", "Running in the background: see the top of the page")}"` : "";
@@ -1012,6 +1013,81 @@ async function renderActions() {
       $("emptyall").onclick = () => startEmpty(true, p);
     }
   } catch (e) { a.innerHTML = `<p class="dim">${T("出错了：", "Failed: ")}${esc(e.message)}</p>`; }
+}
+// ------------------------------------------------------------------------------------------------ the journey film
+// In the places view: the trips of the last 5 or 10 years as an animated map (MP4), made on the computer by KairoFrame.
+// The page starts it, then asks how it goes every 2 s; the film stays on the computer and is shown here when done.
+let filmTimer = 0;
+function journeyPanel(a) {
+  a.innerHTML = `<p><b>${T("旅程视频", "Journey film")}</b> · ${T("把过去几年去过的地方做成一段地图动画（MP4），可以发到社交媒体。",
+                     "The places of the last years as an animated map (MP4), to share on social media.")}</p>` +
+    `<div class="row">` +
+    `<select id="jspan"><option value="custom">${T("自定义年月…", "Choose months…")}</option>` +
+      [[3, "过去 3 个月", "Last 3 months"], [6, "过去 6 个月", "Last 6 months"], [12, "过去 1 年", "Last year"], [24, "过去 2 年", "Last 2 years"],
+       [60, "过去 5 年", "Last 5 years"], [120, "过去 10 年", "Last 10 years"], [180, "过去 15 年", "Last 15 years"], [240, "过去 20 年", "Last 20 years"]]
+        .map(([m, zh, en]) => `<option value="${m}">${T(zh, en)}</option>`).join("") + `</select>` +
+    `<span id="jcustom" style="display:none"><input type="month" id="jfrom"> – <input type="month" id="jto"></span>` +
+    `<select id="jsize"><option value="1080x1920">${T("竖屏 9:16", "Portrait 9:16")}</option><option value="1080x1080">${T("方形 1:1", "Square 1:1")}</option><option value="1920x1080">${T("横屏 16:9", "Landscape 16:9")}</option></select>` +
+    `<label class="dim"><input type="checkbox" id="jphotos" checked> ${T("显示照片", "Photos")}</label>` +
+    `<label class="dim" title="${T("只用没检测到人脸的照片（风景、街景等）", "Only photos in which no face was found (landscapes, streets…)")}"><input type="checkbox" id="jnopeople" checked> ${T("隐藏人物", "No people")}</label>` +
+    `<label class="dim"><input type="checkbox" id="jhome" checked> ${T("隐藏常住地", "Hide where I live")}</label>` +
+    `<button class="primary" id="jgo">${T("生成旅程视频", "Make the film")}</button></div>` +
+    `<div id="jout"></div>`;
+  // the time: a span up to today, or chosen months (by default the last five years, month by month)
+  const ym = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+  const now = new Date();
+  $("jspan").value = "60";
+  $("jfrom").value = ym(new Date(now.getFullYear() - 5, now.getMonth(), 1));
+  $("jto").value = ym(now);
+  for (const id of ["jspan", "jsize", "jfrom", "jto"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
+  if (!$("jspan").value) $("jspan").value = "60";             // a value from before (or none): the default
+  const showCustom = () => { $("jcustom").style.display = $("jspan").value === "custom" ? "" : "none"; };
+  showCustom();
+  for (const id of ["jspan", "jsize", "jfrom", "jto"]) $(id).onchange = () => { showCustom(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
+  $("jphotos").onchange = () => { $("jnopeople").disabled = !$("jphotos").checked; };
+  $("jgo").onclick = async () => {
+    $("jgo").disabled = true;
+    try {
+      const span = $("jspan").value, custom = span === "custom";
+      if (custom && (!/^\d{4}-\d{2}$/.test($("jfrom").value) || !/^\d{4}-\d{2}$/.test($("jto").value)))
+        throw new Error(T("请选择开始和结束的年月（如 2021-03）", "Choose the first and the last month (like 2021-03)"));
+      if (custom && $("jfrom").value > $("jto").value) throw new Error(T("开始的年月晚于结束的年月", "The first month comes after the last"));
+      const when = custom ? { from:$("jfrom").value, to:$("jto").value } : { months:+span };
+      const r = await api("/api/journey/film", { ...when, size:$("jsize").value, lang:LANG,
+                                                 photos:$("jphotos").checked, show_home:!$("jhome").checked,
+                                                 with_people:!$("jnopeople").checked });
+      showFilm(r);
+    } catch (e) { $("jout").innerHTML = `<p class="dim">${esc(e.message)}</p>`; $("jgo").disabled = false; }
+  };
+  api("/api/journey/film").then(showFilm).catch(() => {});
+}
+function showFilm(r) {
+  const out = $("jout");
+  if (!out) return;                                         // another view now
+  clearTimeout(filmTimer);
+  const j = r.journey;
+  const stops = j && j.stops ? `<p class="dim">${T(`${j.years_text}：${j.stops.length} 站`, `${j.years_text}: ${j.stops.length} stops`)}` +
+    (j.home_hidden && j.homes && j.homes.length ? T("（常住地不出现在视频里）", " (where you live is left out)") : "") +
+    (j.no_people ? (j.persons_checked ? T("（照片里不含人物）", " (no people in the photos)")
+                                      : T("（只按人脸排除人物：缺少人物检测模型 models/person）", " (people left out by their faces only: no person model, models/person)")) : "") + " · " +
+    j.stops.map(s => `${s.start.slice(0, 7).replace("-", ".")} ${esc((EN ? s.place_en || s.place : s.place).split(EN ? ", " : " · ")[0])}`).join(" → ") + `</p>` : "";
+  if (r.running) {
+    const sec = Math.round((r.now_ms - r.started_ms) / 1000);
+    out.innerHTML = stops + `<p>${!j ? T(`正在挑选每站的照片（逐张检查有没有人）…已用 ${sec} 秒`, `Choosing each stop's photos (checking each for people)… ${sec} s so far`)
+                                     : T(`正在电脑上生成视频…已用 ${sec} 秒（一般 1–3 分钟，关掉页面也会继续）`, `Making the film on the computer… ${sec} s so far (usually 1–3 minutes; it goes on if you close the page)`)}</p>`;
+    $("jgo").disabled = true;
+    filmTimer = setTimeout(() => api("/api/journey/film").then(showFilm).catch(() => {}), 2000);
+    return;
+  }
+  $("jgo").disabled = false;
+  if (r.error) { out.innerHTML = stops + `<p class="dim">${T("没有做成：", "Not made: ")}${esc(r.error)}</p>`; return; }
+  if (!r.video) { out.innerHTML = ""; return; }
+  const v = r.video + "?v=" + r.finished_ms, p = r.poster + "?v=" + r.finished_ms;
+  out.innerHTML = stops +
+    `<video src="${v}" poster="${p}" controls playsinline style="display:block;max-width:100%;max-height:70vh;margin:8px 0;border-radius:8px;background:#000"></video>` +
+    `<div class="row"><a href="${r.video}?download=1"><button class="primary">${T("下载视频", "Download the film")}</button></a>` +
+    `<a href="${r.poster}?download=1"><button>${T("下载封面图", "Download its picture")}</button></a>` +
+    `<span class="dim">${Math.round(r.seconds)} ${T("秒", "s")}</span></div>`;
 }
 function minutesText(ms) {
   const m = Math.round(ms / 60000);

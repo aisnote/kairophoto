@@ -26,6 +26,7 @@ NAME = "OFA-Sys/chinese-clip-vit-base-patch16"
 CONTEXT = 52
 OMZ = "https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1"
 FACE_MODELS = ("face-detection-retail-0004", "landmarks-regression-retail-0009", "face-reidentification-retail-0095")
+PERSON_MODEL = "person-detection-0202"      # models/person: people from any side (the journey film's photos without people)
 
 
 class ImageEncoder(torch.nn.Module):
@@ -77,6 +78,10 @@ def main(out, onnx=False, onnx_only=False):
         for m in FACE_MODELS:
             for ext in ("xml", "bin"):
                 urllib.request.urlretrieve(f"{OMZ}/{m}/FP16/{m}.{ext}", os.path.join(face_dir, f"{m}.{ext}"))
+        person_dir = os.path.join(out, "person")
+        os.makedirs(person_dir, exist_ok=True)
+        for ext in ("xml", "bin"):
+            urllib.request.urlretrieve(f"{OMZ}/{PERSON_MODEL}/FP16/{PERSON_MODEL}.{ext}", os.path.join(person_dir, f"{PERSON_MODEL}.{ext}"))
     print("models written to", out)
 
 

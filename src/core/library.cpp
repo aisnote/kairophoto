@@ -69,7 +69,8 @@ Library::Library(const std::string& data) : data_(platform::absolute(data)) {
     add_column("files", "tiny", "BLOB");                    // tiny(): a 32-pixel picture made from the thumbnail
     db_->exec("CREATE INDEX IF NOT EXISTS files_event ON files(event_id)");
     add_column("files", "ai_error", "TEXT");                // why the AI or the face pass failed on it (errors())
-    add_column("files", "created", "INTEGER");               // when the file was written to the disk (keeps the first of copies)
+    add_column("files", "created", "INTEGER");
+    add_column("files", "persons", "INTEGER");               // people the person detector found (journey film); NULL: not looked               // when the file was written to the disk (keeps the first of copies)
     add_column("trash_log", "copy_of", "INTEGER");          // trash_copies(): the file kept, of which this was a copy
     add_column("trash_log", "deleted_ms", "INTEGER");       // empty_trash(): deleted for good
     if (setting("schema").empty()) set_setting("schema", "1");
@@ -173,7 +174,8 @@ ON CONFLICT(pkey) DO UPDATE SET root_id=excluded.root_id, path=excluded.path, re
   brightness=excluded.brightness, dark_frac=excluded.dark_frac, bright_frac=excluded.bright_frac, flags=excluded.flags,
   category=excluded.category, thumb=excluded.thumb, status=excluded.status, error=excluded.error, version=excluded.version,
   seen_ms=excluded.seen_ms, scanned_ms=excluded.scanned_ms, created=excluded.created, trash_path=NULL, trashed_ms=NULL,
-  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL, face_version=NULL, tiny=NULL
+  faces=NULL, face_area=NULL, emb=NULL, ai_labels=NULL, ai_version=NULL, place=NULL, place_en=NULL, country=NULL, face_version=NULL, tiny=NULL,
+  persons=NULL
 )SQL");
     const int64_t now = platform::now_ms();
     for (auto& f : batch) {

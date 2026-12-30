@@ -34,7 +34,18 @@ kairophoto query --person 12                  # one person's photos
 kairophoto events                             # events: photos taken in the same period at the same place (3 or more)
 kairophoto query --event 123 --sort oldest    # the photos of one event, in order
 kairophoto places                             # where photos were taken; query --place Pleasanton / --country US
+kairophoto journey --video journey.mp4        # the journey film: the last 5 years of trips as an animated map (--years 10; --lang en; --size 1080x1080)
 ```
+
+The journey film (`journey`; on the web page, in Places): a flight from place to place in time order, with the year, the
+place, the dates and a few photos, and at the end the whole route and the totals; portrait 9:16 (square and landscape too),
+ready for social media. Where you live (each year, the place of most days with pictures, and 40 km around it) is left out
+unless `--show-home` is given, and the photos are landscapes and places only (never documents, cards, screens or things) in which no face and no person (from behind or far away too: the person detector in
+`models/person`) was found, unless `--with-people` is given.
+Stops are chosen trip by trip: every year's largest trip first, up to 8 stops a trip, 16 stops at most for 5 years and 24
+for 10 (`--max`); a stop needs 10 pictures (`--min`) and is named after a big city near it when there is one ("Tokyo",
+not the district). [KairoFrame](https://github.com/aisnote/kairoframe) renders it (installed separately); the map is
+`models/world.json` (Natural Earth, public domain, made by `tools/make_world.py`).
 
 Every command takes `--json` (one JSON document on stdout) and `--data <folder>` (where the catalogue lives; default
 `%LOCALAPPDATA%\KairoPhoto` on Windows, `$XDG_DATA_HOME/KairoPhoto` or `~/.local/share/KairoPhoto` on Linux).
@@ -67,7 +78,7 @@ Videos (and gif, bmp, tiff) need `ffmpeg` and `ffprobe`: beside kairophoto, in i
 
 The AI analysis reads only the thumbnails in the catalogue, never the original files. Models go in `models` beside
 kairophoto (or in the catalogue folder, or `KAIROPHOTO_MODELS`): `clip` (image.xml, text.xml, vocab.txt), `face` (three Open
-Model Zoo models) and `places.tsv`. `tools/export_models.py` makes the first two (needs torch, transformers, openvino, nncf);
+Model Zoo models), `places.tsv`, `cities.tsv` and `world.json`. `tools/export_models.py` makes the first two (needs torch, transformers, openvino, nncf);
 `tools/make_places.py <geonames folder> <models folder> [OpenCC's TSCharacters.txt]` makes the table of places (from
 GeoNames' cities1000.zip, admin1CodesASCII.txt, countryInfo.txt).
 

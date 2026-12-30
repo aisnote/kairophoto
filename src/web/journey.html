@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<title>KairoPhoto journey</title>
+<!-- The journey film, rendered by KairoFrame (the Hyperframes format). kairophoto writes this page with assets/data.js
+     (the stops, their times and photos) and assets/world.js (the world map, Web Mercator, 4096 units wide). Every frame
+     is drawn by draw(t) from its time alone, on KairoFrame's hf-seek event. -->
+<script src="assets/data.js"></script>
+<script src="assets/world.js"></script>
+<style>
+  html, body { margin: 0; background: #0a111d; }
+  #root { position: relative; overflow: hidden; background: #0a111d; color: #fff;
+          font-family: "Noto Sans SC", "Noto Sans", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  #root > * { position: absolute; }
+  #map, #ov { left: 0; top: 0; }
+  #glow { left: 0; top: 0; pointer-events: none;
+          background: radial-gradient(ellipse at 50% 45%, rgba(40,80,140,.18), rgba(0,0,0,0) 60%),
+                      linear-gradient(180deg, rgba(10,17,29,.92) 0%, rgba(10,17,29,0) 20%, rgba(10,17,29,0) 62%, rgba(10,17,29,.95) 100%); }
+  #ov .route { fill: none; stroke: #ffc94d; stroke-linecap: round; stroke-linejoin: round; }
+  #ov .route.done { stroke: rgba(255, 201, 77, .75); }
+  #ov { filter: drop-shadow(0 0 6px rgba(255, 190, 60, .55)); }
+  .txt { white-space: nowrap; text-shadow: 0 2px 12px rgba(0,0,0,.6); will-change: opacity, transform; }
+  #year { font-weight: 800; letter-spacing: -1px; line-height: 1; }
+  #bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; }
+  #bar i { display: block; height: 100%; background: #ffc94d; border-radius: 3px; }
+  #barl, #barr { color: rgba(255,255,255,.6); }
+  #label .name { font-weight: 800; line-height: 1.05; }
+  #label .sub { color: rgba(255,255,255,.72); margin-top: .25em; }
+  #label .meta { color: #ffc94d; margin-top: .55em; font-weight: 600; }
+  .card { position: absolute; background: #fff; box-shadow: 0 14px 40px rgba(0,0,0,.55); border-radius: 6px; transform-origin: 50% 60%; }
+  .card img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 2px; }
+  #title, #end { text-align: center; left: 0; }
+  #title .big, #end .big { font-weight: 800; line-height: 1.1; }
+  #title .small, #end .small { color: rgba(255,255,255,.75); margin-top: .5em; }
+  #end .brand { color: rgba(255,255,255,.5); margin-top: 1.4em; letter-spacing: .5px; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-width="{{W}}" data-height="{{H}}" data-duration="{{D}}" data-no-timeline>
+  <svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
+  <div id="glow"></div>
+  <svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="cards"></div>
+  <div id="year" class="txt"></div>
+  <div id="bar"><i></i></div>
+  <div id="barl" class="txt"></div>
+  <div id="barr" class="txt"></div>
+  <div id="label" class="txt"><div class="name"></div><div class="sub"></div><div class="meta"></div></div>
+  <div id="title" class="txt"><div class="big"></div><div class="small"></div></div>
+  <div id="end" class="txt"><div class="big"></div><div class="small"></div><div class="brand"></div></div>
+</div>
+<script>
+(function () {
+  "use strict";
+  const J = window.KP_JOURNEY, WORLD = window.KP_WORLD, M = WORLD.w;
+  const W = J.width, H = J.height, EN = J.lang === "en";
+  const $ = id => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeIO = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const easeOut = t => 1 - Math.pow(1 - t, 3);
+  const backOut = t => { const c = 1.6; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+  const ramp = (t, a, d) => clamp((t - a) / d, 0, 1);              // 0 before a, 1 after a + d
+  const num = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+  // ---------------------------------------------------------------- layout, by the film's shape
+  const tall = H > W * 1.2, wide = W > H * 1.2, u = Math.min(W, H) / 1080;   // u: 1 at 1080 px
+  const L = tall ? { fx: W / 2, fy: H * .60, cx: W / 2, cy: H * .34, card: W * .36, spread: W * .27, labelTop: H * .745, km: 1500 }
+          : wide ? { fx: W * .34, fy: H * .56, cx: W * .74, cy: H * .44, card: H * .40, spread: H * .30, labelTop: H * .70, km: 2400 }
+          :        { fx: W / 2, fy: H * .64, cx: W / 2, cy: H * .33, card: W * .30, spread: W * .23, labelTop: H * .78, km: 1600 };
+  const pad = 70 * u;
+  const root = $("root");
+  root.style.width = W + "px"; root.style.height = H + "px";
+  for (const id of ["map", "ov"]) { $(id).setAttribute("width", W); $(id).setAttribute("height", H); }
+  $("glow").style.cssText = `width:${W}px;height:${H}px`;
+  $("year").style.cssText = `left:${pad}px;top:${pad * .9}px;font-size:${150 * u}px`;
+  const barW = Math.min(W - 2 * pad, 560 * u);
+  $("bar").style.cssText = `left:${pad}px;top:${pad * .9 + 168 * u}px;width:${barW}px`;
+  $("barl").style.cssText = `left:${pad}px;top:${pad * .9 + 186 * u}px;font-size:${26 * u}px`;
+  $("barr").style.cssText = `left:${pad + barW}px;top:${pad * .9 + 186 * u}px;font-size:${26 * u}px;transform:translateX(-100%)`;
+  $("label").style.cssText = `left:${pad}px;top:${L.labelTop}px;max-width:${W - 2 * pad}px`;
+  $("label").querySelector(".name").style.fontSize = 96 * u + "px";
+  $("label").querySelector(".sub").style.fontSize = 38 * u + "px";
+  $("label").querySelector(".meta").style.fontSize = 36 * u + "px";
+  for (const id of ["title", "end"]) {
+    $(id).style.width = W + "px";
+    $(id).querySelector(".big").style.fontSize = (tall ? 92 : 80) * u + "px";
+    $(id).querySelector(".small").style.fontSize = 40 * u + "px";
+  }
+  $("title").style.top = H * (tall ? .16 : .12) + "px";
+  $("end").style.top = H * (tall ? .13 : .66) + "px";     // tall: above the map, where the whole route leaves sea
+  $("end").querySelector(".brand").style.fontSize = 28 * u + "px";
+
+  // ---------------------------------------------------------------- texts
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function dates(a, b) {
+    const [y1, m1, d1] = a.split("-").map(Number), [y2, m2, d2] = b.split("-").map(Number);
+    if (EN) {
+      if (a === b) return `${MON[m1 - 1]} ${d1}, ${y1}`;
+      if (y1 === y2 && m1 === m2) return `${MON[m1 - 1]} ${d1}–${d2}, ${y1}`;
+      if (y1 === y2) return `${MON[m1 - 1]} ${d1} – ${MON[m2 - 1]} ${d2}, ${y1}`;
+      return `${MON[m1 - 1]} ${d1}, ${y1} – ${MON[m2 - 1]} ${d2}, ${y2}`;
+    }
+    if (a === b) return `${y1}年${m1}月${d1}日`;
+    if (y1 === y2 && m1 === m2) return `${y1}年${m1}月${d1}日–${d2}日`;
+    if (y1 === y2) return `${y1}年${m1}月${d1}日–${m2}月${d2}日`;
+    return `${y1}年${m1}月${d1}日–${y2}年${m2}月${d2}日`;
+  }
+  function nameParts(s) {
+    const parts = EN ? (s.place_en || s.place).split(", ") : s.place.split(" · ");
+    return { name: parts[0], sub: parts.slice(1).join(EN ? ", " : " · ") };
+  }
+  const years = J.years_text.split("–");
+  $("title").querySelector(".big").textContent = EN ? "My journeys" : "我的足迹";
+  $("title").querySelector(".small").textContent = `${years[0]} – ${years[1]}`;
+  $("end").querySelector(".big").textContent = EN ? `${J.cities} cities · ${J.countries} ${J.countries === 1 ? "country" : "countries"}`
+                                                  : `${J.cities} 个城市 · ${J.countries} 个国家`;
+  $("end").querySelector(".small").textContent = EN ? `${num(J.pictures)} photos · ${years[0]}–${years[1]}` : `${num(J.pictures)} 张照片 · ${years[0]}–${years[1]}`;
+  $("end").querySelector(".brand").textContent = J.brand ? (EN ? "Made with KairoPhoto" : "用 KairoPhoto 制作") : "";
+  $("barl").textContent = years[0];
+  $("barr").textContent = years[1];
+
+  // ---------------------------------------------------------------- the map
+  function merc(lat, lon) {
+    const la = clamp(lat, -85.0511, 85.0511) * Math.PI / 180;
+    return [(lon + 180) / 360 * M, (1 - Math.log(Math.tan(Math.PI / 4 + la / 2)) / Math.PI) / 2 * M];
+  }
+  const S = J.stops;
+  // across the 180th meridian the shorter way: each stop's x taken next to the one before (copies of the map beside)
+  let px = null;
+  for (const s of S) {
+    let [x, y] = merc(s.lat, s.lon);
+    if (px !== null) { while (x - px > M / 2) x -= M; while (px - x > M / 2) x += M; }
+    s.x = x; s.y = y; px = x;
+    const n = nameParts(s);
+    s.name = n.name; s.sub = n.sub;
+    s.meta = dates(s.start, s.end) + " · " + (EN ? `${num(s.pictures)} photos` : `${num(s.pictures)} 张照片`);
+    s.year = Number(s.start.slice(0, 4));
+  }
+  const xs = S.map(s => s.x), ys = S.map(s => s.y);
+  const defs = document.createElementNS(NS, "defs");
+  const world = document.createElementNS(NS, "g");
+  world.id = "world";
+  // colours as attributes: CSS rules do not reach the copies drawn through <use>
+  // no coastline stroke, and the borders' width set for each frame (draw()): stroking the whole coastline, or
+  // vector-effect="non-scaling-stroke", makes every frame several times slower to draw
+  world.innerHTML = `<path id="land" fill="#1f2e45" d="${WORLD.land}"/>` +
+                    `<path fill="#0a111d" d="${WORLD.lakes}"/>` +
+                    `<path id="borders" fill="none" stroke="#405a7d" d="${WORLD.borders}"/>`;
+  defs.appendChild(world);
+  $("map").appendChild(defs);
+  for (let k = Math.floor(Math.min(...xs) / M) - 1; k <= Math.floor(Math.max(...xs) / M) + 1; k++) {
+    const use = document.createElementNS(NS, "use");
+    use.setAttribute("href", "#world");
+    use.setAttribute("x", k * M);
+    $("map").appendChild(use);
+  }
+
+  // ---------------------------------------------------------------- the camera: [x, y, w] = the map point at the
+  // screen's middle and the width of map shown. Flights follow van Wijk and Nuij's smooth zoom and pan (as d3.interpolateZoom).
+  function zoomPath(p0, p1) {
+    const rho = 1.4, rho2 = rho * rho, rho4 = rho2 * rho2;
+    const [ux0, uy0, w0] = p0, [ux1, uy1, w1] = p1, dx = ux1 - ux0, dy = uy1 - uy0, d2 = dx * dx + dy * dy;
+    if (d2 < 1e-9) { const s = Math.log(w1 / w0) / rho; return t => [ux0 + t * dx, uy0 + t * dy, w0 * Math.exp(rho * t * s)]; }
+    const d1 = Math.sqrt(d2);
+    const b0 = (w1 * w1 - w0 * w0 + rho4 * d2) / (2 * w0 * rho2 * d1), b1 = (w1 * w1 - w0 * w0 - rho4 * d2) / (2 * w1 * rho2 * d1);
+    const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0), r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1), S = (r1 - r0) / rho;
+    return t => {
+      const s = t * S, c0 = Math.cosh(r0), uu = w0 / (rho2 * d1) * (c0 * Math.tanh(rho * s + r0) - Math.sinh(r0));
+      return [ux0 + uu * dx, uy0 + uu * dy, w0 * c0 / Math.cosh(rho * s + r0)];
+    };
+  }
+  // map units across the screen for `km` at a latitude (Mercator stretches away from the equator)
+  const kmWidth = (km, y) => { const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / M))); return km / 40075 * M / Math.cos(lat); };
+  // the camera on a stop: the stop at the layout's focus point (not the middle), zoomed to L.km across
+  function stopCam(s, drift) {
+    const w = kmWidth(L.km, s.y) * (1 - .07 * drift), k = W / w;
+    return [s.x - (L.fx - W / 2) / k, s.y - (L.fy - H / 2) / k, w];
+  }
+  // the map worth showing, top to bottom: from about 78°N to 60°S (below is Antarctica, above the polar sea)
+  const TOP = merc(78, 0)[1], BOTTOM = merc(-60, 0)[1];
+  const all = (() => {
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    let w = Math.max((x1 - x0) * 1.5, (y1 - y0) * 1.7 * W / H, kmWidth(L.km * 2.2, (y0 + y1) / 2));
+    w = Math.min(w, M * 1.15);       // the whole route, even when it goes round the world (the sea goes on above and below)
+    return [(x0 + x1) / 2, (y0 + y1) / 2, w];
+  })();
+  // the view kept inside the map's height (a camera far out would show empty sea above or below it)
+  function inside(c) {
+    const h = c[2] * H / W;
+    if (h >= BOTTOM - TOP) return [c[0], (TOP + BOTTOM) / 2, c[2]];
+    return [c[0], clamp(c[1], TOP + h / 2, BOTTOM - h / 2), c[2]];
+  }
+  const legs = S.map((s, i) => zoomPath(i ? stopCam(S[i - 1], 1) : all, stopCam(s, 0)));
+  const outLeg = zoomPath(stopCam(S[S.length - 1], 1), all);
+  function camera(t) {
+    if (t < S[0].s) return all;
+    for (let i = 0; i < S.length; i++) {
+      const s = S[i];
+      if (t < s.a) return legs[i](easeIO((t - s.s) / (s.a - s.s)));
+      if (t < s.e) return stopCam(s, (t - s.a) / (s.e - s.a));
+    }
+    if (t < J.out_arrive) return outLeg(easeIO((t - J.out_fly) / (J.out_arrive - J.out_fly)));
+    const hold = ramp(t, J.out_arrive, J.duration - J.out_arrive);
+    return [all[0], all[1], all[2] * (1 - .04 * hold)];
+  }
+
+  // ---------------------------------------------------------------- the photo cards (made now, so that they load first)
+  const tilts = [-7, 4, 9, -3];
+  const cardEls = S.map((s, i) => (s.photos || []).map((src, k) => {
+    const el = document.createElement("div");
+    el.className = "card";
+    const size = L.card, border = 14 * u;
+    el.style.cssText = `width:${size}px;height:${size * 1.12}px;padding:${border}px ${border}px ${border * 3.2}px;box-sizing:border-box;display:none`;
+    const img = document.createElement("img");
+    img.src = src;
+    el.appendChild(img);
+    $("cards").appendChild(el);
+    return el;
+  }));
+  const ready = Promise.all([...document.images].map(img => img.decode().catch(() => {}))).then(() => document.fonts && document.fonts.ready);
+
+  // ---------------------------------------------------------------- one frame
+  function draw(t) {
+    const [cx, cy, w] = inside(camera(t)), h = w * H / W, k = W / w;
+    $("map").setAttribute("viewBox", `${cx - w / 2} ${cy - h / 2} ${w} ${h}`);
+    $("borders").setAttribute("stroke-width", 1.1 * u / k);
+    const P = (x, y) => [(x - cx) * k + W / 2, (y - cy) * k + H / 2];
+
+    // the route: each leg a gentle arc, drawn while the camera flies along it
+    let svg = "";
+    const lw = 7 * u;
+    let head = null, cur = -1;
+    for (let i = 0; i < S.length; i++) if (t >= S[i].s) cur = i;
+    for (let i = 1; i < S.length; i++) {
+      const s = S[i];
+      if (t < s.s) break;
+      const p = t >= s.a ? 1 : easeIO((t - s.s) / (s.a - s.s));
+      const a = P(S[i - 1].x, S[i - 1].y), b = P(s.x, s.y);
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+      let nx = dy / len, ny = -dx / len;
+      if (ny > 0) { nx = -nx; ny = -ny; }                  // the arc bows upwards
+      const c = [mx + nx * len * .2, my + ny * len * .2];
+      const q1 = [lerp(a[0], c[0], p), lerp(a[1], c[1], p)], q2 = [lerp(c[0], b[0], p), lerp(c[1], b[1], p)];
+      const e = [lerp(q1[0], q2[0], p), lerp(q1[1], q2[1], p)];
+      svg += `<path class="route${p >= 1 ? " done" : ""}" stroke-width="${lw}" d="M${a[0]} ${a[1]}Q${q1[0]} ${q1[1]} ${e[0]} ${e[1]}"/>`;
+      if (p < 1) head = e;
+    }
+    // the stops reached: dots; the one we are at: rings going out
+    for (let i = 0; i < S.length; i++) {
+      if (t < S[i].a) break;
+      const [x, y] = P(S[i].x, S[i].y);
+      if (i === cur && t < S[i].e + .2 && t < J.out_fly + .2) {
+        for (const off of [0, .6]) {
+          const ph = (((t - S[i].a) + off) % 1.2) / 1.2;
+          svg += `<circle cx="${x}" cy="${y}" r="${(14 + ph * 60) * u}" fill="none" stroke="#ffc94d" stroke-width="${3 * u}" opacity="${(1 - ph) * .8}"/>`;
+        }
+      }
+      svg += `<circle cx="${x}" cy="${y}" r="${(i === cur && t < J.out_fly ? 13 : 9) * u}" fill="#ffc94d" stroke="#0a111d" stroke-width="${3 * u}"/>`;
+    }
+    if (head) svg += `<circle cx="${head[0]}" cy="${head[1]}" r="${11 * u}" fill="#fff" stroke="#ffc94d" stroke-width="${4 * u}"/>`;
+    $("ov").innerHTML = svg;
+
+    // the title at the start, the totals at the end
+    const tin = ramp(t, .15, .5) * (1 - ramp(t, S[0].s + .2, .5));
+    $("title").style.opacity = tin;
+    $("title").style.transform = `translateY(${(1 - easeOut(ramp(t, .15, .6))) * 30 * u}px)`;
+    const eo = ramp(t, J.out_arrive - .3, .6);
+    $("end").style.opacity = eo;
+    $("end").style.transform = `translateY(${(1 - easeOut(eo)) * 30 * u}px)`;
+
+    // the year, and how far through the years we are
+    const inStops = t >= S[0].s - .1 && t < J.out_arrive;
+    const yo = ramp(t, S[0].s - .1, .5) * (1 - ramp(t, J.out_fly, .5));
+    let year = S[0].year, yearO = 1;
+    if (cur >= 0) {
+      year = S[cur].year;
+      if (cur > 0 && S[cur].year !== S[cur - 1].year) {                 // the year turns half-way through the flight
+        const tm = (S[cur].s + S[cur].a) / 2;
+        year = t < tm ? S[cur - 1].year : S[cur].year;
+        yearO = clamp(Math.abs(t - tm) / .18, 0, 1);
+      }
+    }
+    $("year").textContent = year;
+    $("year").style.opacity = yo * yearO;
+    $("year").style.transform = `translateY(${(1 - yearO) * 18 * u}px)`;
+    for (const id of ["bar", "barl", "barr"]) $(id).style.opacity = yo * .95;
+    const from = Date.parse(J.from), to = Date.parse(J.to), at = i => Date.parse(S[i].start);
+    let when = from;
+    if (cur >= 0) when = t < S[cur].a && cur > 0 ? lerp(at(cur - 1), at(cur), (t - S[cur].s) / (S[cur].a - S[cur].s)) : at(cur);
+    if (!inStops && t >= J.out_arrive) when = to;
+    $("bar").firstChild.style.width = clamp((when - from) / (to - from), 0, 1) * 100 + "%";
+
+    // the stop's name, place and dates
+    const lab = $("label");
+    let lo = 0;
+    if (cur >= 0 && t < J.out_fly) {
+      const s = S[cur];
+      lo = ramp(t, s.a - .2, .45) * (1 - ramp(t, s.e - .3, .3));
+      if (lab.dataset.i !== String(cur)) {
+        lab.dataset.i = cur;
+        lab.querySelector(".name").textContent = s.name;
+        lab.querySelector(".sub").textContent = s.sub;
+        lab.querySelector(".meta").textContent = s.meta;
+      }
+    }
+    lab.style.opacity = lo;
+    lab.style.transform = `translateY(${(1 - easeOut(lo)) * 36 * u}px)`;
+
+    // the photos: popping out one after the other at each stop, gone before the next flight
+    cardEls.forEach((els, i) => {
+      const s = S[i];
+      const on = t >= s.a + .45 && t < s.e - .2;
+      els.forEach((el, j) => {
+        if (!on) { el.style.display = "none"; return; }
+        const n = els.length, off = (j - (n - 1) / 2) * L.spread;
+        // the place alone first (the pin, its name), then the photos one after the other; gone before the next flight
+        const pin = ramp(t, s.a + .5 + .18 * j, .5), pout = ramp(t, s.e - .6, .35);
+        const sc = (.55 + .45 * backOut(pin)) * (1 - .15 * pout), o = Math.min(1, pin * 1.6) * (1 - pout);
+        const rot = tilts[(i + j) % tilts.length] * (1 - .3 * pout);
+        const x = (tall || !wide ? L.cx + off : L.cx + off * .55) - L.card / 2, y = (wide ? L.cy + off * .55 : L.cy + Math.abs(off) * .12) - L.card * .56 + (1 - pin) * 60 * u;
+        el.style.display = "block";
+        el.style.left = x + "px"; el.style.top = y + "px";
+        el.style.zIndex = 10 + (j === Math.floor((n - 1) / 2) ? 5 : j);
+        el.style.opacity = o;
+        el.style.transform = `rotate(${rot}deg) scale(${sc})`;
+      });
+    });
+  }
+
+  let isReady = false;
+  ready.then(() => { isReady = true; });
+  window.addEventListener("hf-seek", e => {
+    const t = e.detail.time;
+    if (isReady) draw(t);
+    else e.detail.waitUntil(ready.then(() => draw(t)));
+  });
+  draw(0);
+})();
+</script>
+</body>
+</html>

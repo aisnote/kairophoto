@@ -32,7 +32,14 @@ kairophoto query --person 12                  # 某个人的照片
 kairophoto events                             # 事件：同一时间段、同一地点拍的照片（至少 3 张）
 kairophoto query --event 123 --sort oldest    # 一个事件里的照片，按先后
 kairophoto places                             # 拍摄地点；query --place 普莱森顿 / --country US
+kairophoto journey --video 旅程.mp4            # 旅程视频：过去 5 年去过的地方做成地图动画（--years 10；--lang en；--size 1080x1080）
 ```
+
+旅程视频（`journey`，网页上在“地点”里）：按时间一站站飞过去过的地方，显示年份、地名、日期和几张照片，最后是整条路线和统计；
+竖屏 9:16（也可以方形、横屏），可以直接发社交媒体。常住地（每年拍照天数最多的地方，周围 40 公里内）默认不出现在视频里，
+`--show-home` 才放进去；照片只用风景、场所类的（文档、卡片、屏幕、物品都不用），默认只用既没检测到人脸、也没检测到人（背影、远处的人也算，用 `models/person` 的人物检测模型）的照片，`--with-people` 才用有人的；按一次次旅行来选：每年最大的那次旅行先进，一次旅行最多 8 站，5 年最多 16 站、10 年 24 站（`--max`）；每站至少 10 张照片（`--min`），附近有大城市时用城市名（“东京”而不是街区名）。视频由
+[KairoFrame](https://github.com/aisnote/kairoframe) 生成（需要另外安装），地图是 `models/world.json`（Natural Earth，公有领域，
+`tools/make_world.py` 生成）。
 
 每个命令都支持 `--json`（stdout 输出一个 JSON 文档）和 `--data <目录>`（目录库位置，Windows 默认 `%LOCALAPPDATA%\KairoPhoto`，
 Linux 默认 `$XDG_DATA_HOME/KairoPhoto` 或 `~/.local/share/KairoPhoto`）。
@@ -64,7 +71,7 @@ Linux 默认 `$XDG_DATA_HOME/KairoPhoto` 或 `~/.local/share/KairoPhoto`）。
 ## AI（OpenVINO）
 
 AI 分析只读目录库里的缩略图，不碰原文件。模型放在 kairophoto 旁边的 `models\`（或目录库目录里，或 `KAIROPHOTO_MODELS`）：
-`clip\`（image.xml、text.xml、vocab.txt）、`face\`（三个 Open Model Zoo 模型）和 `places.tsv`。`tools/export_models.py` 生成前两个
+`clip\`（image.xml、text.xml、vocab.txt）、`face\`（三个 Open Model Zoo 模型）、`places.tsv`、`cities.tsv` 和 `world.json`。`tools/export_models.py` 生成前两个
 （需要 torch、transformers、openvino、nncf），`tools/make_places.py <geonames 目录> <models 目录> [OpenCC 的 TSCharacters.txt]` 生成地点表
 （GeoNames 的 cities1000.zip、admin1CodesASCII.txt、countryInfo.txt）。
 
