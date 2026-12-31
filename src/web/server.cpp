@@ -12,11 +12,13 @@
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "core/journey.hpp"
+#include "core/places.hpp"
 #include "core/poster.hpp"
 #include "core/wishes.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
+extern const char* kCardJs;
 using json::Value;
 
 static bool same_secret(const std::string& a, const std::string& b) {
@@ -500,6 +502,41 @@ int serve(Library& lib, const ServeOptions& opt) {
         const std::string id = req.matches[1].str();
         if (req.get_param_value("download") == "1") res.set_header("Content-Disposition", "attachment; filename=\"happy-new-year-" + id + ".jpg\"");
         serve_file(res, lib.data() + platform::native("/posters/poster-") + id + ".jpg", "image/jpeg", false);
+    });
+    // The small posters. The page draws the previews itself with /card.js and /fonts; GET /api/card/info?id=&lang=&place=1: what
+    // they draw from; POST /api/card {id, template, caption, lang, place}: the picture to keep, by KairoFrame (some seconds);
+    // GET /card/<id>-<template>.jpg
+    svr.Get("/card.js", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(kCardJs, "text/javascript; charset=utf-8");
+    });
+    svr.Get(R"(/fonts/([a-z-]+)\.woff2)", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string p = find_places(lib.data());
+        serve_file(res, p.substr(0, p.empty() ? 0 : p.find_last_of("\\/")) + platform::native("/fonts/") + req.matches[1].str() + ".woff2", "font/woff2", true);
+    });
+    svr.Get("/api/card/info", [&](const httplib::Request& req, httplib::Response& res) {
+        try { send_json(res, card_info(lib, std::atoll(req.get_param_value("id").c_str()), req.get_param_value("lang"), req.get_param_value("place") == "1")); }
+        catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    svr.Post("/api/card", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const Value b = Value::parse(req.body);
+            CardOptions o;
+            o.lang = b["lang"].str() == "en" ? "en" : "zh";
+            o.tmpl = b["template"].str("auto");
+            o.caption = b["caption"].str().substr(0, 600);
+            o.place = b["place"].boolean(true);
+            const int64_t id = b["id"].integer();
+            std::lock_guard<std::mutex> l(poster_mu);
+            Value v = make_card(lib, id, o, tools);
+            v.set("image", "/card/" + std::to_string(id) + "-" + o.tmpl + ".jpg");
+            send_json(res, v);
+        } catch (const std::exception& e) { lib.log("web", "/api/card", e.what()); send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    svr.Get(R"(/card/(\d+-[a-z]+)\.jpg)", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string id = req.matches[1].str();
+        if (req.get_param_value("download") == "1") res.set_header("Content-Disposition", "attachment; filename=\"kairophoto-" + id + ".jpg\"");
+        serve_file(res, lib.data() + platform::native("/posters/card-") + id + ".jpg", "image/jpeg", false);
     });
 
     // the tiny pictures still missing, made in the background (some minutes for 100 000 files, once)

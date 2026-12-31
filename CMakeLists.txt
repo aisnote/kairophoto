@@ -52,6 +52,15 @@ add_custom_command(
   OUTPUT "${GEN}/poster_frames_html.cpp"
   COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/poster_frames.html -DOUT=${GEN}/poster_frames_html.cpp -DVAR=kPosterFramesHtml -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
   DEPENDS src/web/poster_frames.html cmake/embed.cmake)
+# the small posters: their templates (for the web page and for KairoFrame) and KairoFrame's page
+add_custom_command(
+  OUTPUT "${GEN}/card_js.cpp"
+  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/card.js -DOUT=${GEN}/card_js.cpp -DVAR=kCardJs -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS src/web/card.js cmake/embed.cmake)
+add_custom_command(
+  OUTPUT "${GEN}/card_html.cpp"
+  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/card.html -DOUT=${GEN}/card_html.cpp -DVAR=kCardHtml -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS src/web/card.html cmake/embed.cmake)
 
 # The AI pass (faces, labels, search by description): OpenVINO's C API, from its Windows archive
 # (openvino_toolkit_windows_*/runtime). Without it the program is built, and runs, without the AI pass.
@@ -138,7 +147,7 @@ elseif(KP_RPATH)
   set(CMAKE_BUILD_RPATH ${KP_RPATH})
 endif()
 
-add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/poster.cpp src/core/wishes.cpp "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
+add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
 target_link_libraries(kairophoto PRIVATE kpcore)
 target_compile_options(kairophoto PRIVATE -Wall -Wextra -Wno-unused-parameter)
 if(WIN32)

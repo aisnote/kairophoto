@@ -366,6 +366,40 @@ int cmd_journey(int argc, char** argv) {
     return 0;
 }
 
+// one photo as a small poster in one of card.js's templates
+int cmd_card(int argc, char** argv) {
+    Args a = parse(argc, argv, {"template", "caption", "lang", "o"}, {"list", "info", "no-place"});
+    if (a.has("list")) {
+        Value v = Value::array();
+        std::string t;
+        for (auto& c : card_templates()) { v.push(Value::object({{"id", c.id}, {"category", c.category}, {"zh", c.zh}, {"en", c.en}})); t += c.category + "\t" + c.id + "\t" + c.zh + "\t" + c.en + "\n"; }
+        emit(Value::object({{"templates", v}}), t);
+        return 0;
+    }
+    const auto ids = ids_from(a.pos, 0);
+    if (ids.size() != 1) throw Usage("one photo's id is needed");
+    CardOptions o;
+    o.tmpl = a.get("template", "auto");
+    bool known = o.tmpl == "auto";
+    for (auto& t : card_templates()) known = known || o.tmpl == t.id;
+    if (!known) throw Usage("--template: one of kairophoto card --list");
+    o.lang = a.get("lang", "zh");
+    if (o.lang != "zh" && o.lang != "en") throw Usage("--lang zh or en");
+    o.caption = a.get("caption");
+    o.place = !a.has("no-place");
+    std::string out = a.get("o");
+    if (!out.empty()) {
+        out = platform::absolute(out);
+        const std::string e = out.substr(out.size() < 4 ? 0 : out.size() - 4);
+        if (e != ".jpg" && e != ".JPG") throw Usage("--o: a .jpg file");
+    }
+    Library lib = open_library(a);
+    if (a.has("info")) { const Value v = card_info(lib, ids[0], o.lang, o.place); emit(v, v.dump() + "\n"); return 0; }
+    const Value v = make_card(lib, ids[0], o, find_tools(), out);
+    emit(v, "the poster: " + v["image"].str() + "\n");
+    return 0;
+}
+
 // one photo as a New Year's poster; --prepare: what is needed to write its caption
 int cmd_poster(int argc, char** argv) {
     Args a = parse(argc, argv, {"template", "caption", "lang", "year", "o"}, {"prepare", "no-place", "no-brand"});
@@ -730,6 +764,11 @@ const Command kCommands[] = {
     {"people", "persons: the faces sorted by who they are (name, merge, hide them)",
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
+    {"card", "one photo as a small poster to share, in one of 30 templates (JPEG without metadata; KairoFrame draws it)",
+     "kairophoto card <id> [--template ID] [--caption TEXT] [--lang zh|en] [--no-place] [--o FILE.jpg] [--json]\n"
+     "kairophoto card --list [--json]        the templates\n"
+     "kairophoto card <id> --info [--json]   what they draw from: place, date, camera, scenes, lines\n"
+     "  without --template: the one that suits the photo best. --no-place: no place, no date"},
     {"poster", "one photo as a Happy New Year poster to share (JPEG without metadata; KairoFrame draws it)",
      "kairophoto poster <id> [--template night|red|palette|polaroid|blank|window] [--caption TEXT] [--lang zh|en] [--year 2027] [--no-place] [--no-brand] [--o FILE.jpg] [--json]\n"
      "kairophoto poster <id> --prepare [--json]\n"
@@ -801,6 +840,7 @@ int main(int argc, char** argv) {
         if (n == "events") return cmd_events(argc, argv);
         if (n == "places") return cmd_places(argc, argv);
         if (n == "journey") return cmd_journey(argc, argv);
+        if (n == "card") return cmd_card(argc, argv);
         if (n == "poster") return cmd_poster(argc, argv);
         if (n == "people") return cmd_people(argc, argv);
         if (n == "trash") return cmd_trash(argc, argv, true);

@@ -3,6 +3,7 @@
 // the photo's lower edge. HTML pages of which KairoFrame draws one frame. The picture carries no metadata.
 #pragma once
 #include <string>
+#include <vector>
 #include "core/analyze.hpp"
 #include "core/library.hpp"
 #include "json/json.hpp"
@@ -30,5 +31,22 @@ json::Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const 
 // (image), when and where it was taken, what it shows, and the
 // lines kairophoto itself would choose: {id, image, taken, place, place_en, labels, people, lines, lines_en}
 json::Value prepare_poster(Library& lib, int64_t id, const Tools& tools);
+
+// The small posters: a photo in one of card.js's templates, for any day of the year. The web page draws them itself, at
+// once, with the same card.js (the preview); make_card draws the one chosen with KairoFrame, 2160 wide.
+struct CardTemplate { std::string id, category, zh, en; };
+std::vector<CardTemplate> card_templates();     // read from card.js
+
+struct CardOptions {
+    std::string tmpl = "auto";   // one of card_templates; auto: the best suited
+    std::string lang = "zh";     // zh | en
+    std::string caption;         // "": a line that suits the photo
+    bool place = true;           // the place and the date; without them, templates that need them have gaps
+};
+// what the templates draw from: {id, lang, line, lines, scenes, show_place, place, place_en, lat, lon (to 0.1 degree), date,
+// time, camera, lens, people, today}
+json::Value card_info(Library& lib, int64_t id, const std::string& lang, bool place);
+// out "": <catalogue>/posters/card-<id>-<template>.jpg. {id, image, template, caption, people}
+json::Value make_card(Library& lib, int64_t id, const CardOptions& o, const Tools& tools, std::string out = "");
 
 }  // namespace kp

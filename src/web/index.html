@@ -135,6 +135,29 @@ main { padding:12px 16px 60px; }
 #poster .under { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-top:12px; }
 #poster .under .hint { margin-top:4px; }
 #poster .under button { flex:none; }
+#card { position:fixed; inset:0; background:var(--bg); display:none; z-index:25; overflow:auto; padding:12px 16px 24px; }
+#card.on { display:block; }
+#card .box { max-width:460px; margin:0 auto; }
+#card .top { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+#card .top b { flex:1; font-size:17px; }
+#cpic { min-height:min(100vw,460px); border-radius:4px; overflow:hidden; color:var(--dim); display:flex; align-items:center; justify-content:center; text-align:center; }
+#cpic:has(.kc), #cpic:has(img) { min-height:0; }
+#cpic > img { width:100%; height:auto; display:block; -webkit-touch-callout:default; }
+#cpic .kc, #cstrip .kc { pointer-events:none; user-select:none; -webkit-user-select:none; }
+#cstrip { display:flex; gap:10px; align-items:flex-start; overflow-x:auto; margin:10px -16px 0; padding:4px 16px 8px; -webkit-overflow-scrolling:touch; }
+#cstrip .one { flex:none; width:92px; cursor:pointer; color:var(--dim); font-size:12px; text-align:center; }
+#cstrip .one > div { border-radius:3px; outline:2px solid transparent; outline-offset:2px; margin-bottom:6px; }
+#cstrip .one.on { color:var(--text); }
+#cstrip .one.on > div { outline-color:var(--acc); }
+#cstrip .none { color:var(--dim); font-size:14px; padding:20px 0; }
+#ccats { display:flex; gap:8px; overflow-x:auto; margin:2px -16px 0; padding:2px 16px 6px; }
+#ccats .chip { margin:0; flex:none; }
+#cstrip, #ccats { scrollbar-width:none; }
+#cstrip::-webkit-scrollbar, #ccats::-webkit-scrollbar { display:none; }
+#card .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px; }
+#card input[type=text] { flex:1; min-width:0; font:inherit; font-size:16px; padding:8px 10px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; }
+#card .hint { color:var(--dim); margin-top:8px; font-size:14px; min-height:20px; }
+#card .hint.warn { color:#ffc94d; min-height:0; }
 #ppick { position:fixed; inset:0; background:var(--bg); display:none; flex-direction:column; z-index:26; }
 #ppick.on { display:flex; }
 #ppick .bar { display:flex; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
@@ -188,8 +211,8 @@ main { padding:12px 16px 60px; }
   #view { background:#000; }
   #side { display:none; position:absolute; left:0; right:0; bottom:calc(56px + env(safe-area-inset-bottom)); width:auto; max-height:60vh; border-left:0; border-top:1px solid var(--line); z-index:2; }
   #side.show { display:block; }
-  #vbar { display:flex; position:absolute; left:0; right:0; bottom:0; gap:8px; align-items:center; padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:rgba(17,19,23,.94); border-top:1px solid var(--line); z-index:3; }
-  #vbar button { padding:8px 14px; font-size:15px; }
+  #vbar { display:flex; position:absolute; left:0; right:0; bottom:0; gap:6px; align-items:center; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); background:rgba(17,19,23,.94); border-top:1px solid var(--line); z-index:3; }
+  #vbar button { padding:8px 9px; font-size:14px; white-space:nowrap; }
   #stage { padding-bottom:calc(56px + env(safe-area-inset-bottom)); }
   #stage img, #stage video { max-height:calc(100dvh - 56px - env(safe-area-inset-bottom)); }
   .nav { width:36px; height:52px; font-size:22px; }
@@ -239,7 +262,7 @@ main { padding:12px 16px 60px; }
   <div id="stage"></div>
   <button class="nav" id="prev">‹</button><button class="nav" id="next">›</button><button id="close">✕</button>
   <div id="side"></div>
-  <div id="vbar"><button id="vinfo">信息</button><a id="vdl" href="#"><button>下载</button></a><button id="vposter">新年海报</button><span style="flex:1"></span><button id="vact" class="danger">移到回收站</button></div>
+  <div id="vbar"><button id="vinfo">信息</button><a id="vdl" href="#"><button>下载</button></a><button id="vcard">小海报</button><button id="vposter">新年海报</button><span style="flex:1"></span><button id="vact" class="danger">移到回收站</button></div>
 </div>
 <div id="toast"></div>
 <div id="poster"><div class="box"><div id="ptmpl"></div><div class="pic" id="ppic"></div>
@@ -247,6 +270,12 @@ main { padding:12px 16px 60px; }
   <div class="row"><input type="text" id="pcap" maxlength="120"><button id="pnext">换一句</button></div>
   <div class="row"><label class="dim"><input type="checkbox" id="pplace" checked> <span id="pplacet">地点和年月</span></label><span style="flex:1"></span>
     <button id="pclose">关闭</button><button id="premake">应用文字</button><a id="psave"><button class="primary" id="psavet">下载</button></a></div></div></div>
+<div id="card"><div class="box"><div class="top"><b id="ctitle">小海报</b><button id="cchange">换照片</button><button id="cclose">关闭</button></div>
+  <div id="cpic"></div><div class="hint" id="chint"></div><div class="hint warn" id="cwarn"></div>
+  <div id="cstrip"></div><div id="ccats"></div>
+  <div class="row"><input type="text" id="ccap" maxlength="120"><button id="cnext">换一句</button></div>
+  <div class="row"><label class="dim"><input type="checkbox" id="cplace" checked> <span id="cplacet">地点和日期</span></label><span style="flex:1"></span>
+    <button class="primary" id="cmake">生成高清</button><a id="csave"><button class="primary" id="csavet">下载</button></a></div></div></div>
 <div id="ppick"><div class="bar"><input type="search" id="pq" enterkeyhint="search"><button id="pqclose">取消</button></div><div id="pgrid"></div></div>
 <div id="ask"><div class="box"><div class="msg" id="askmsg"></div>
   <label><input type="checkbox" id="asknever"><span id="asknevert">以后不再提醒</span></label>
@@ -886,7 +915,8 @@ const phone = matchMedia("(max-width: 760px)");
   $("sort").options[0].text = "By date"; $("sort").options[1].text = "By size"; $("sort").options[2].text = "By path";
   $("selall").textContent = "Select all loaded"; $("selnone").textContent = "Clear";
   $("restore").textContent = "Restore"; $("trash").textContent = "Move to trash";
-  $("vinfo").textContent = "Info"; $("vdl").querySelector("button").textContent = "Download"; $("vact").textContent = "Move to trash"; $("vposter").textContent = "New Year poster";
+  $("vinfo").textContent = "Info"; $("vdl").querySelector("button").textContent = "Download"; $("vact").textContent = "Trash"; $("vposter").textContent = "New Year"; $("vcard").textContent = "Poster";
+  $("ctitle").textContent = "Small poster"; $("cchange").textContent = "Change photo"; $("cclose").textContent = "Close"; $("cnext").textContent = "Another"; $("cplacet").textContent = "Place and date"; $("csavet").textContent = "Download"; $("cmake").textContent = "Make full size";
   $("pplacet").textContent = "Place and month"; $("pclose").textContent = "Close"; $("premake").textContent = "Apply words"; $("pnext").textContent = "Another"; $("pchange").textContent = "Change photo"; $("pqclose").textContent = "Cancel"; $("psavet").textContent = "Download";
   $("fs").title = "Drag to scroll fast";
   $("asknevert").textContent = "Don't ask again"; $("askno").textContent = "Cancel"; $("askok").textContent = "OK";
@@ -1322,15 +1352,17 @@ async function open(i) {
   $("side").innerHTML = (d.reason ? `<div class="reason">${T("建议删除：", "Suggested to delete: ")}${esc(reasonCN(d.reason))}</div>` : "") +
     `<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}</table><p class="row">` +
     (d.status === "trashed" ? `<button class="primary" id="vrestore">${T("恢复", "Restore")}</button>` : `<button class="danger" id="vtrash">${T("移到回收站", "Move to trash")}</button>`) +
-    `<a href="/original/${d.id}?download=1"><button>${T("下载原文件", "Download the original")}</button></a>${d.status === "trashed" ? "" : ` <button id="sposter">${T("新年海报", "New Year poster")}</button>`}</p>`;
+    `<a href="/original/${d.id}?download=1"><button>${T("下载原文件", "Download the original")}</button></a>${d.status === "trashed" ? "" : ` <button id="scard">${T("小海报", "Small poster")}</button> <button id="sposter">${T("新年海报", "New Year poster")}</button>`}</p>`;
   if ($("vtrash")) $("vtrash").onclick = () => doTrash([d.id]);
   // the phone's bar
   const trashed = d.status === "trashed";
-  $("vact").textContent = trashed ? T("恢复", "Restore") : T("移到回收站", "Move to trash");
+  $("vact").textContent = trashed ? T("恢复", "Restore") : T("移到回收站", "Trash");
   $("vact").className = trashed ? "primary" : "danger";
   $("vact").onclick = () => (trashed ? doRestore : doTrash)([d.id]);
   $("vdl").href = `/original/${d.id}?download=1`;
-  $("vposter").style.display = trashed ? "none" : "";
+  $("vposter").style.display = $("vcard").style.display = trashed ? "none" : "";
+  $("vcard").onclick = () => openCard(d.id);
+  if ($("scard")) $("scard").onclick = () => openCard(d.id);
   $("vposter").onclick = () => openPoster(d.id);
   if ($("sposter")) $("sposter").onclick = () => openPoster(d.id);
   $("side").querySelectorAll("button[data-notface]").forEach(b => b.onclick = async () => {
@@ -1459,6 +1491,119 @@ function openPoster(id) {
   $("pclose").onclick = () => { asked++; $("poster").classList.remove("on"); $("ppic").textContent = ""; };
   begin();
 }
+// ------------------------------------------------------------------------------------------------ the small posters
+// The page draws them itself (card.js): the seven that suit the photo best at once, any other when it is picked. Only when
+// asked (the button), the computer makes the one shown in full size with the same card.js, and that picture takes the
+// preview's place: a long press saves it.
+let cardJs = null;
+function loadCardJs() {
+  return cardJs || (cardJs = new Promise((ok, no) => {
+    const s = document.createElement("script"); s.src = "/card.js";
+    s.onload = () => { const c = document.createElement("style"); c.textContent = KC.css("/fonts/"); document.head.append(c); ok(); };
+    s.onerror = () => { cardJs = null; s.remove(); no(new Error(T("页面没有加载成功", "The page did not load"))); };
+    document.head.append(s);
+  }));
+}
+function openCard(id) {
+  let run = 0, info = null, pal = null, img = null, d = null, small = null, best = [], cat = "", tmpl = "", at = 0, busy = false;
+  const made = new Map(), open = () => $("card").classList.contains("on"), words = () => $("ccap").value.trim();
+  const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(T("照片打不开", "The photo cannot be opened"))); i.src = src; });
+  const seen = () => { try { return JSON.parse(localStorage.getItem("kp.lines")) || []; } catch (e) { return []; } };
+  const say = () => {
+    const line = info.lines[at] || ""; $("ccap").value = line;
+    if (line) try { localStorage.setItem("kp.lines", JSON.stringify([line, ...seen().filter(x => x !== line)].slice(0, 60))); } catch (e) {}
+  };
+  const key = () => JSON.stringify([id, tmpl, words(), $("cplace").checked]);
+  // what the templates draw from, with the words as they are now; small: for the little previews
+  const feed = () => {
+    const i = { ...info, line: words(), w: img.naturalWidth, h: img.naturalHeight };
+    d = KC.data({ ...i, src: img.src, thumb: `/thumb/${id}.webp` }, pal); small = KC.data({ ...i, src: `/thumb/${id}.webp` }, pal);
+  };
+  const able = () => KC.rank(d);                       // those the photo has everything for, the best suited first
+  const strip = keep => {
+    const list = cat ? able().filter(t => t.cat === cat) : best, x = $("cstrip").scrollLeft;
+    $("ccats").innerHTML = `<span class="chip${cat ? "" : " on"}" data-c="">${T("推荐", "Best")}</span>` + KC.cats.map(c => `<span class="chip${c[0] === cat ? " on" : ""}" data-c="${c[0]}">${T(c[1], c[2])}</span>`).join("");
+    $("cstrip").innerHTML = list.map(t => `<div class="one${t.id === tmpl ? " on" : ""}" data-t="${t.id}"><div></div>${T(t.zh, t.en)}</div>`).join("") || `<div class="none">${T("这一类需要照片有地点或日期。", "These need a photo with a place or a date.")}</div>`;
+    for (const e of $("cstrip").querySelectorAll(".one")) KC.mount(e.firstChild, e.dataset.t, small, 92);
+    $("cstrip").scrollLeft = keep ? x : 0;
+  };
+  // the button makes the full size; once it is there, "Download" takes the button's place
+  const buttons = done => {
+    $("cmake").style.display = done ? "none" : ""; $("csave").style.display = done ? "" : "none";
+    $("cmake").disabled = busy || !info; $("cmake").textContent = busy ? T("正在生成…", "Making it…") : T("生成高清", "Make full size");
+  };
+  const show = () => {
+    const box = document.createElement("div");
+    $("cpic").replaceChildren(box);
+    KC.mount(box, tmpl, d, $("cpic").clientWidth);
+    for (const e of $("cstrip").querySelectorAll(".one")) e.classList.toggle("on", e.dataset.t === tmpl);
+    $("chint").textContent = ""; buttons(false);
+    if (made.has(key())) full(made.get(key()));              // made before: shown again at once
+  };
+  // the picture in full size takes the preview's place
+  const full = async r => {
+    const n = run, k = key();
+    let i; try { i = await load(r.url); } catch (e) { return; }
+    if (n !== run || k !== key() || !open()) return;
+    i.alt = KC.byId(tmpl)[T("zh", "en")];
+    $("cpic").replaceChildren(i);
+    $("chint").textContent = phone.matches ? T("高清图好了：长按图片就能分享或存到相册。", "Full size is ready: press and hold the picture to share or save it.") : T("高清图好了。", "Full size is ready.");
+    $("csave").href = r.image + "?download=1"; buttons(true);
+  };
+  const make = async () => {
+    if (busy || !info) return;
+    busy = true; buttons(false);
+    const k = key();
+    $("chint").textContent = T("正在生成高清图…", "Making the full-size picture…");
+    try {
+      const r = await api("/api/card", { id, template: tmpl, caption: words(), lang: LANG, place: $("cplace").checked });
+      r.url = r.image + "?v=" + Date.now();
+      for (const o of [...made.keys()]) { const [a, b] = JSON.parse(o), [e, f] = JSON.parse(k); if (a === e && b === f) made.delete(o); }   // one file a template on the computer
+      made.set(k, r);
+      if (k === key() && open()) full(r);
+    } catch (e) { if (k === key() && open()) $("chint").textContent = e.message; }
+    busy = false;
+    if (open() && !made.has(key())) buttons(false);
+  };
+  const begin = async () => {
+    const n = ++run;
+    info = null; cat = ""; buttons(false);
+    $("cpic").textContent = T("正在挑选合适的模板…", "Choosing templates for this photo…"); $("cstrip").innerHTML = $("ccats").innerHTML = $("chint").textContent = $("cwarn").textContent = ""; $("ccap").value = "";
+    try {
+      const [i, big, thumb] = await Promise.all([api(`/api/card/info?id=${id}&lang=${LANG}&place=${$("cplace").checked ? 1 : 0}`), load(`/preview/${id}.webp`), load(`/thumb/${id}.webp`), loadCardJs()]);
+      if (n !== run || !open()) return;
+      info = i; img = big; pal = KC.palette(thumb);
+      const old = seen(), first = info.lines.slice(0, 5), fresh = first.findIndex(x => !old.includes(x));
+      at = fresh >= 0 ? fresh : first.reduce((m, x, j) => old.indexOf(x) > old.indexOf(first[m]) ? j : m, 0);
+      say(); feed();
+      best = able().slice(0, 7); tmpl = best[0].id;
+      strip(); show();
+      $("cwarn").textContent = info.people ? T("照片里有人，确认后再分享。", "There are people in this photo: check before you share it.") : "";
+    } catch (e) { if (n === run && open()) $("cpic").textContent = e.message; }
+  };
+  const again = () => { if (!info) return; feed(); strip(true); show(); };
+  $("cstrip").onclick = e => { const o = e.target.closest(".one"); if (o && info && o.dataset.t !== tmpl) { tmpl = o.dataset.t; show(); } };
+  $("ccats").onclick = e => { const c = e.target.closest(".chip"); if (c && info && c.dataset.c !== cat) { cat = c.dataset.c; strip(); } };
+  $("cchange").onclick = () => pickPhoto(id, other => { if (other !== id) { id = other; made.clear(); begin(); } });
+  $("cnext").onclick = () => { if (!info || !info.lines.length) return; at = (at + 1) % info.lines.length; say(); again(); };
+  $("cmake").onclick = make;
+  let typing = 0;
+  $("ccap").oninput = () => { clearTimeout(typing); typing = setTimeout(again, 250); };
+  $("ccap").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) $("ccap").blur(); };
+  $("cplace").onchange = async () => {
+    if (!info) return;
+    const n = run, mine = words();
+    try { const i = await api(`/api/card/info?id=${id}&lang=${LANG}&place=${$("cplace").checked ? 1 : 0}`); if (n !== run || !open()) return; info = i; } catch (e) { toast(e.message); return; }
+    at = Math.max(0, info.lines.indexOf(mine));
+    feed();
+    best = able().slice(0, 7);
+    if (!able().some(t => t.id === tmpl)) tmpl = best[0].id;
+    strip(); show();
+  };
+  $("cclose").onclick = () => { run++; clearTimeout(typing); $("card").classList.remove("on"); $("cpic").textContent = $("cstrip").textContent = ""; };
+  $("card").classList.add("on"); $("card").scrollTop = 0;
+  begin();
+}
 $("vinfo").onclick = () => $("side").classList.toggle("show");
 // swipe left or right for the next or previous picture
 let touchX = null;
@@ -1475,6 +1620,7 @@ $("next").onclick = () => { if (cur + 1 >= items.length && !flat) more().then(()
 document.addEventListener("keydown", e => {
   if ($("ppick").classList.contains("on")) { if (e.key === "Escape") $("pqclose").onclick(); return; }
   if ($("poster").classList.contains("on")) { if (e.key === "Escape") $("pclose").onclick(); return; }
+  if ($("card").classList.contains("on")) { if (e.key === "Escape") $("cclose").onclick(); return; }
   if (cur < 0 || $("ask").classList.contains("on")) return;
   if (e.key === "Escape") closeView();
   else if (e.key === "ArrowLeft") $("prev").onclick();

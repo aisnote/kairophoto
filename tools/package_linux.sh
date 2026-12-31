@@ -39,6 +39,8 @@ cp "$MODELS/person/person-detection-0202".{xml,bin} "$D/models/person/"
 mkdir -p "$D/models/music" "$D/models/sounds"
 cp "$MODELS"/music/{music.tsv,road.ogg,aria.ogg,chill.ogg,balance.ogg} "$D/models/music/"
 cp "$MODELS"/sounds/{whoosh.ogg,pop.ogg} "$D/models/sounds/"
+mkdir -p "$D/models/fonts"
+cp "$MODELS"/fonts/*.woff2 "$MODELS"/fonts/OFL-*.txt "$D/models/fonts/"
 cp "$MODELS/places.tsv" "$MODELS/cities.tsv" "$MODELS/world.json" "$D/models/"
 
 # the add-on: ONNX Runtime's CUDA provider (it finds NVIDIA's libraries in lib/cuda, where get-cuda.sh puts them, or
@@ -113,6 +115,9 @@ models/music (the journey film's music), all CC0 1.0 (public domain dedication),
   "Chill Out Theme", "Balance" (https://opengameart.org/content/the-road-we-use-to-travel-when-we-were-kids, /chill-out-theme,
   /balance-0); aria.ogg: J. S. Bach, Goldberg Variations, Aria da capo, played by Kimiko Ishizaka (Open Goldberg
   Variations, https://commons.wikimedia.org/wiki/File:Kimiko_Ishizaka_-_32_-_Aria_da_Capo_Fine.ogg). Re-encoded to Ogg Vorbis.
+models/fonts (the small posters' fonts), all under the SIL Open Font License 1.1, whose texts are beside them: Noto Serif SC,
+  Noto Sans SC, Ma Shan Zheng, Zhi Mang Xing, ZCOOL XiaoWei, Long Cang, LXGW WenKai Lite, Bodoni Moda, Cormorant Garamond,
+  Archivo, Anton, JetBrains Mono, Caveat. Cut to the characters needed, converted to WOFF2 and renamed by tools/make_fonts.py.
 models/sounds: whoosh.ogg and pop.ogg from Kenney's Interface Sounds (https://kenney.nl/assets/interface-sounds), CC0 1.0.
 models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
   https://www.naturalearthdata.com/), made by tools/make_world.py.

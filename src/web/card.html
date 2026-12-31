@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<title>KairoPhoto small poster</title>
+<!-- One photo in one of card.js's templates, one frame drawn by KairoFrame. kairophoto writes this page with card.js,
+     assets/data.js, the photo and the fonts, and cuts off the magenta left below the poster (its height is the template's). -->
+<script src="assets/data.js"></script>
+<script src="card.js"></script>
+<style>
+  html, body { margin: 0; }
+  #root { position: relative; overflow: hidden; background: #ff00ff; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-width="{{W}}" data-height="{{H}}" data-duration="1" data-no-timeline><div id="card"></div></div>
+<script>
+(function () {
+  "use strict";
+  const P = window.KP_CARD, root = document.getElementById("root");
+  root.style.width = "{{W}}px"; root.style.height = "{{H}}px";
+  const st = document.createElement("style"); st.textContent = KC.css("fonts/"); document.head.append(st);
+  const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
+  const ready = (async () => {
+    const [photo, thumb] = await Promise.all([load("assets/photo.webp"), load("assets/thumb.webp")]);
+    // the colours from the small picture, as in the page's preview
+    const d = KC.data({ ...P.info, src: "assets/photo.webp", thumb: "assets/thumb.webp", w: photo.naturalWidth, h: photo.naturalHeight }, KC.palette(thumb));
+    await KC.final(document.getElementById("card"), P.template === "auto" ? KC.rank(d)[0].id : P.template, d);
+  })();
+  window.addEventListener("hf-seek", e => e.detail.waitUntil(ready));
+})();
+</script>
+</body>
+</html>
