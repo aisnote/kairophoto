@@ -256,7 +256,11 @@ Value journey(Library& lib, const JourneyOptions& o) {
         Named n{st, main, places[main].name, places[main].name_en, places[main].country};
         const City* big = nullptr;
         for (const City& c : big_cities) if ((!big || c.pop > big->pop) && km_between(st.lat, st.lon, c.lat, c.lon) < kCityKm) big = &c;
-        if (big) { n.name = big->place.label(); n.name_en = big->place.label_en(); n.cc = big->place.cc; }
+        if (big) {
+            Place p = big->place;
+            if (p.state == p.name) p.state.clear();             // "Tokyo, Japan", not "Tokyo, Tokyo, Japan"
+            n.name = p.label(); n.name_en = p.label_en(); n.cc = p.cc;
+        }
         if (!named.empty() && named.back().name == n.name && pics[st.pics.front()].day - pics[named.back().st.pics.back()].day <= 14) {
             auto& into = named.back().st.pics;
             into.insert(into.end(), st.pics.begin(), st.pics.end());

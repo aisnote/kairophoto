@@ -334,7 +334,12 @@ int cmd_journey(int argc, char** argv) {
     film.photos = !a.has("no-photos");
     film.brand = !a.has("no-brand");
     film.sounds = !a.has("no-sounds");
-    film.photo_seconds = double(a.num("photo-seconds", 3));
+    if (a.has("photo-seconds")) {                       // seconds, 2.5 too
+        char* end = nullptr;
+        const std::string v = a.get("photo-seconds");
+        film.photo_seconds = std::strtod(v.c_str(), &end);
+        if (end == v.c_str() || *end || film.photo_seconds < 1 || film.photo_seconds > 15) throw Usage("--photo-seconds: 1 to 15, like 3 or 2.5");
+    }
     if (a.has("music")) {
         film.music = journey_music_file(lib, a.get("music"));
         if (film.music.empty()) throw Usage("--music: one of `kairophoto journey --music list`, or an audio file (mp3, m4a, wav, ogg, flac)");
