@@ -126,7 +126,11 @@ struct FilmJob {
     Value json_unlocked() const {
         Value v = Value::object({{"running", running}, {"error", error}, {"started_ms", started_ms}, {"finished_ms", finished_ms},
                                  {"seconds", seconds}, {"now_ms", platform::now_ms()}});
-        if (!name.empty() && !running && error.empty()) { v.set("video", "/journey/" + name + ".mp4"); v.set("poster", "/journey/" + name + ".png"); }
+        if (!name.empty() && !running && error.empty()) {
+            v.set("video", "/journey/" + name + ".mp4");
+            v.set("poster", "/journey/" + name + ".png");
+            v.set("thumb", "/journey/" + name + ".jpg");          // small, for the page (the PNG when there is none)
+        }
         if (!journey.is_null()) v.set("journey", journey);
         return v;
     }
@@ -361,8 +365,51 @@ int serve(Library& lib, const ServeOptions& opt) {
             send_json(res, journey(lib, journey_options(b)));
         } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
     });
+    // the music: what comes with kairophoto, and the one the person sent from the page (one at a time, kept as
+    // <catalogue>/journey/music/own.<ext>). POST /api/journey/music: the file itself, its name in X-Filename.
+    const std::string own_dir = lib.data() + platform::native("/journey/music/");
+    auto own_music = [&]() -> std::string {
+        for (const char* e : {"mp3", "m4a", "aac", "wav", "ogg", "flac", "opus"}) if (platform::exists(own_dir + "own." + e)) return own_dir + "own." + e;
+        return "";
+    };
+    svr.Get("/api/journey/music", [&](const httplib::Request&, httplib::Response& res) {
+        const std::string own = own_music();
+        std::string name;
+        std::string err;
+        platform::read_file(own_dir + "own.txt", name, err);
+        send_json(res, Value::object({{"music", journey_music(lib)}, {"own", own.empty() ? Value() : Value(name.empty() ? "own" : name)}}));
+    });
+    svr.Post("/api/journey/music", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string name = req.get_header_value("X-Filename");
+        std::string ext = name.substr(name.find_last_of('.') == std::string::npos ? name.size() : name.find_last_of('.') + 1);
+        for (char& c : ext) c = char(std::tolower((unsigned char)c));
+        if (ext != "mp3" && ext != "m4a" && ext != "aac" && ext != "wav" && ext != "ogg" && ext != "flac" && ext != "opus") {
+            send_json(res, Value::object({{"error", "an audio file: mp3, m4a, aac, wav, ogg, flac or opus"}}), 400);
+            return;
+        }
+        if (req.body.empty() || req.body.size() > 100u << 20) { send_json(res, Value::object({{"error", "empty, or larger than 100 MB"}}), 400); return; }
+        std::string err;
+        platform::make_dirs(own_dir);
+        for (const char* e : {"mp3", "m4a", "aac", "wav", "ogg", "flac", "opus"}) platform::remove_file(own_dir + "own." + e);
+        if (!platform::write_file_atomic(own_dir + "own." + ext, req.body.data(), req.body.size(), err) ||
+            !platform::write_file_atomic(own_dir + "own.txt", name.data(), name.size(), err)) { send_json(res, Value::object({{"error", err}}), 500); return; }
+        send_json(res, Value::object({{"ok", true}, {"own", name}}));
+    });
     svr.Get("/api/journey/film", [&](const httplib::Request&, httplib::Response& res) {
         std::lock_guard<std::mutex> l(film.mu);
+        if (!film.running && film.name.empty()) {
+            // none made since the server started: the newest film in the folder
+            int64_t newest = 0;
+            platform::walk(lib.data() + platform::native("/journey"), {}, [&](const platform::DirEntry& e) {
+                const std::string n = e.path.substr(e.path.find_last_of("\\/") + 1);
+                if (n.size() > 12 && n.compare(0, 8, "journey-") == 0 && n.compare(n.size() - 4, 4, ".mp4") == 0 && e.mtime > newest &&
+                    e.path.substr(0, e.path.find_last_of("\\/")) == lib.data() + platform::native("/journey")) {
+                    newest = e.mtime;
+                    film.name = n.substr(0, n.size() - 4);
+                    film.started_ms = film.finished_ms = e.mtime;
+                }
+            }, [](const std::string&, const std::string&) {});
+        }
         send_json(res, film.json_unlocked());
     });
     svr.Post("/api/journey/film", [&](const httplib::Request& req, httplib::Response& res) {
@@ -374,6 +421,13 @@ int serve(Library& lib, const ServeOptions& opt) {
             if (size != "1080x1920" && size != "1080x1080" && size != "1920x1080") throw std::runtime_error("size: 1080x1920, 1080x1080 or 1920x1080");
             std::sscanf(size.c_str(), "%dx%d", &f.width, &f.height);
             f.photos = b["photos"].boolean(true);
+            f.sounds = b["sounds"].boolean(true);
+            f.photo_seconds = std::clamp(b["photo_seconds"].num(3), 1.0, 15.0);
+            const std::string music = b["music"].str();          // "", a music's id, or "own" (uploaded: own_music())
+            if (!music.empty()) {
+                f.music = music == "own" ? own_music() : journey_music_file(lib, music);
+                if (f.music.empty()) throw std::runtime_error(f.lang == "en" ? "That music is not on this computer." : "这台电脑上没有这首音乐。");
+            }
             if (find_kairoframe().empty())
                 throw std::runtime_error(f.lang == "en" ? "KairoFrame is not installed on this computer: it makes the film (https://github.com/aisnote/kairoframe)"
                                                         : "这台电脑还没有安装 KairoFrame（用它生成视频）：https://github.com/aisnote/kairoframe");
@@ -409,10 +463,12 @@ int serve(Library& lib, const ServeOptions& opt) {
             send_json(res, film.json_unlocked());
         } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
     });
-    svr.Get(R"(/journey/(journey-[0-9x-]+)\.(mp4|png))", [&](const httplib::Request& req, httplib::Response& res) {
+    svr.Get(R"(/journey/(journey-[0-9x-]+)\.(mp4|png|jpg))", [&](const httplib::Request& req, httplib::Response& res) {
         const std::string name = req.matches[1].str(), ext = req.matches[2].str();
         if (req.get_param_value("download") == "1") res.set_header("Content-Disposition", "attachment; filename=\"kairophoto-" + name + "." + ext + "\"");
-        serve_file(res, lib.data() + platform::native("/journey/") + name + "." + ext, ext == "mp4" ? "video/mp4" : "image/png", false);
+        std::string path = lib.data() + platform::native("/journey/") + name + "." + ext, mime = ext == "mp4" ? "video/mp4" : ext == "jpg" ? "image/jpeg" : "image/png";
+        if (ext == "jpg" && !platform::exists(path)) { path = path.substr(0, path.size() - 3) + "png"; mime = "image/png"; }   // a film from before
+        serve_file(res, path, mime, false);
     });
 
     // the tiny pictures still missing, made in the background (some minutes for 100 000 files, once)

@@ -186,7 +186,7 @@ main { padding:12px 16px 60px; }
     <button id="ftoggle">筛选 ▾</button>
   </div>
   <div id="filters">
-  <div class="row"><span id="summary"></span><span style="flex:1"></span><label id="trashaskl" style="display:none;align-items:center;gap:6px;color:var(--dim)"><input type="checkbox" id="trashask"><span id="trashaskt">移到回收站前先问</span></label><select id="lang" title="语言 / Language"><option value="zh">中文</option><option value="en">English</option></select></div>
+  <div class="row"><span id="summary"></span><span style="flex:1"></span><a id="srclink" href="https://github.com/aisnote/kairophoto" target="_blank" rel="noopener" class="dim" style="font-size:13px" title="KairoPhoto: GNU AGPL-3.0">源代码 · AGPL</a><label id="trashaskl" style="display:none;align-items:center;gap:6px;color:var(--dim)"><input type="checkbox" id="trashask"><span id="trashaskt">移到回收站前先问</span></label><select id="lang" title="语言 / Language"><option value="zh">中文</option><option value="en">English</option></select></div>
   <div class="row">
     <select id="month"><option value="">全部时间</option></select>
     <select id="qmode" title="搜索方式"><option value="text">按画面</option><option value="path">按文件名</option></select>
@@ -861,6 +861,7 @@ const phone = matchMedia("(max-width: 760px)");
   $("fs").title = "Drag to scroll fast";
   $("asknevert").textContent = "Don't ask again"; $("askno").textContent = "Cancel"; $("askok").textContent = "OK";
   $("trashaskt").textContent = "Ask before moving to trash";
+  $("srclink").textContent = "Source · AGPL";
 })();
 // "move to trash" asks first unless the person ticked "don't ask again" (kept on this device); the filters panel
 // shows a box to turn the question back on once it is off
@@ -1031,6 +1032,11 @@ function journeyPanel(a) {
     `<label class="dim"><input type="checkbox" id="jphotos" checked> ${T("显示照片", "Photos")}</label>` +
     `<label class="dim" title="${T("只用没检测到人脸的照片（风景、街景等）", "Only photos in which no face was found (landscapes, streets…)")}"><input type="checkbox" id="jnopeople" checked> ${T("隐藏人物", "No people")}</label>` +
     `<label class="dim"><input type="checkbox" id="jhome" checked> ${T("隐藏常住地", "Hide where I live")}</label>` +
+    `<select id="jpsec" title="${T("每站照片停留多久", "How long the photos stay at each stop")}">` +
+      [2, 3, 4, 5, 6].map(s => `<option value="${s}">${T(`照片停留 ${s} 秒`, `Photos ${s} s`)}</option>`).join("") + `</select>` +
+    `<select id="jmusic" title="${T("背景音乐", "Music")}"><option value="">${T("无背景音乐", "No music")}</option></select>` +
+    `<input type="file" id="jfile" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus" style="display:none">` +
+    `<label class="dim" title="${T("飞往下一站时的“嗖”、照片出现时的轻响", "A whoosh for each flight, a soft pop for each photo")}"><input type="checkbox" id="jsounds" checked> ${T("音效", "Sounds")}</label>` +
     `<button class="primary" id="jgo">${T("生成旅程视频", "Make the film")}</button></div>` +
     `<div id="jout"></div>`;
   // the time: a span up to today, or chosen months (by default the last five years, month by month)
@@ -1039,12 +1045,47 @@ function journeyPanel(a) {
   $("jspan").value = "60";
   $("jfrom").value = ym(new Date(now.getFullYear() - 5, now.getMonth(), 1));
   $("jto").value = ym(now);
-  for (const id of ["jspan", "jsize", "jfrom", "jto"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
-  if (!$("jspan").value) $("jspan").value = "60";             // a value from before (or none): the default
+  $("jpsec").value = "3";
+  for (const id of ["jspan", "jsize", "jfrom", "jto", "jpsec"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
+  if (!$("jspan").value) $("jspan").value = "60";
+  if (!$("jpsec").value) $("jpsec").value = "3";             // a value from before (or none): the default
   const showCustom = () => { $("jcustom").style.display = $("jspan").value === "custom" ? "" : "none"; };
   showCustom();
-  for (const id of ["jspan", "jsize", "jfrom", "jto"]) $(id).onchange = () => { showCustom(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
-  $("jphotos").onchange = () => { $("jnopeople").disabled = !$("jphotos").checked; };
+  for (const id of ["jspan", "jsize", "jfrom", "jto", "jpsec"]) $(id).onchange = () => { showCustom(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
+  $("jphotos").onchange = () => { $("jnopeople").disabled = $("jpsec").disabled = !$("jphotos").checked; };
+  // the music: what comes with kairophoto (CC0), or a file from this phone or computer (sent to the computer, kept there)
+  let lastMusic = "";
+  const fillMusic = r => {
+    const m = $("jmusic");
+    m.innerHTML = `<option value="">${T("无背景音乐", "No music")}</option>` +
+      r.music.map(x => `<option value="${esc(x.id)}">${esc(EN ? `${x.title_en} · ${x.mood_en}` : `${x.title} · ${x.mood}`)}</option>`).join("") +
+      (r.own ? `<option value="own">${T("我的：", "Mine: ")}${esc(decodeURIComponent(r.own))}</option>` : "") +
+      `<option value="pick">${T("选择我自己的音乐…", "My own music…")}</option>`;
+    let v = null;
+    try { v = localStorage.getItem("kp.jmusic"); } catch (e) {}
+    m.value = v !== null && [...m.options].some(o => o.value === v && v !== "pick") ? v : (r.music.length ? r.music[0].id : "");
+    lastMusic = m.value;
+  };
+  api("/api/journey/music").then(fillMusic).catch(() => {});
+  $("jmusic").onchange = () => {
+    if ($("jmusic").value === "pick") { $("jmusic").value = lastMusic; $("jfile").click(); return; }
+    lastMusic = $("jmusic").value;
+    try { localStorage.setItem("kp.jmusic", lastMusic); } catch (e) {}
+  };
+  $("jfile").onchange = async () => {
+    const file = $("jfile").files[0];
+    if (!file) return;
+    $("jout").innerHTML = `<p class="dim">${T("正在把音乐传到电脑上…", "Sending the music to the computer…")}</p>`;
+    try {
+      const r = await fetch("/api/journey/music", { method:"POST", headers:{ "X-KairoPhoto":"1", "X-Filename":encodeURIComponent(file.name) }, body:file });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || r.status);
+      try { localStorage.setItem("kp.jmusic", "own"); } catch (e) {}
+      fillMusic(await api("/api/journey/music"));
+      $("jout").innerHTML = `<p class="dim">${T("已选用：", "Chosen: ")}${esc(file.name)}</p>`;
+    } catch (e) { $("jout").innerHTML = `<p class="dim">${T("音乐没有传上去：", "The music was not sent: ")}${esc(e.message)}</p>`; }
+    $("jfile").value = "";
+  };
   $("jgo").onclick = async () => {
     $("jgo").disabled = true;
     try {
@@ -1055,7 +1096,8 @@ function journeyPanel(a) {
       const when = custom ? { from:$("jfrom").value, to:$("jto").value } : { months:+span };
       const r = await api("/api/journey/film", { ...when, size:$("jsize").value, lang:LANG,
                                                  photos:$("jphotos").checked, show_home:!$("jhome").checked,
-                                                 with_people:!$("jnopeople").checked });
+                                                 with_people:!$("jnopeople").checked, music:$("jmusic").value, sounds:$("jsounds").checked,
+                                                 photo_seconds:+$("jpsec").value });
       showFilm(r);
     } catch (e) { $("jout").innerHTML = `<p class="dim">${esc(e.message)}</p>`; $("jgo").disabled = false; }
   };
@@ -1082,12 +1124,12 @@ function showFilm(r) {
   $("jgo").disabled = false;
   if (r.error) { out.innerHTML = stops + `<p class="dim">${T("没有做成：", "Not made: ")}${esc(r.error)}</p>`; return; }
   if (!r.video) { out.innerHTML = ""; return; }
-  const v = r.video + "?v=" + r.finished_ms, p = r.poster + "?v=" + r.finished_ms;
+  const v = r.video + "?v=" + r.finished_ms, p = (r.thumb || r.poster) + "?v=" + r.finished_ms;
   out.innerHTML = stops +
-    `<video src="${v}" poster="${p}" controls playsinline style="display:block;max-width:100%;max-height:70vh;margin:8px 0;border-radius:8px;background:#000"></video>` +
+    `<video src="${v}" poster="${p}" preload="none" controls playsinline style="display:block;max-width:100%;max-height:70vh;margin:8px 0;border-radius:8px;background:#000"></video>` +
     `<div class="row"><a href="${r.video}?download=1"><button class="primary">${T("下载视频", "Download the film")}</button></a>` +
     `<a href="${r.poster}?download=1"><button>${T("下载封面图", "Download its picture")}</button></a>` +
-    `<span class="dim">${Math.round(r.seconds)} ${T("秒", "s")}</span></div>`;
+    (r.seconds ? `<span class="dim">${Math.round(r.seconds)} ${T("秒", "s")}</span>` : "") + `</div>`;
 }
 function minutesText(ms) {
   const m = Math.round(ms / 60000);

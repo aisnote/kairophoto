@@ -36,6 +36,9 @@ cp -L "$STAGE/onnxruntime/lib/libonnxruntime_providers_shared.so" "$D/lib/"
 cp "$MODELS"/clip/{image.xml,image.bin,text.xml,text.bin,vocab.txt} "$D/models/clip/"
 for m in face-detection-retail-0004 landmarks-regression-retail-0009 face-reidentification-retail-0095; do cp "$MODELS/face/$m".{xml,bin} "$D/models/face/"; done
 cp "$MODELS/person/person-detection-0202".{xml,bin} "$D/models/person/"
+mkdir -p "$D/models/music" "$D/models/sounds"
+cp "$MODELS"/music/{music.tsv,road.ogg,aria.ogg,chill.ogg,balance.ogg} "$D/models/music/"
+cp "$MODELS"/sounds/{whoosh.ogg,pop.ogg} "$D/models/sounds/"
 cp "$MODELS/places.tsv" "$MODELS/cities.tsv" "$MODELS/world.json" "$D/models/"
 
 # the add-on: ONNX Runtime's CUDA provider (it finds NVIDIA's libraries in lib/cuda, where get-cuda.sh puts them, or
@@ -70,13 +73,14 @@ only the name, a Chinese name, the state, the country and the position of each p
 written in simplified characters with OpenCC's character table (Apache-2.0, https://github.com/BYVoid/OpenCC).
 The data is provided "as is" without warranty or any representation of accuracy, timeliness or completeness.
 EOF
-cat > "$D/LICENSE.txt" <<EOF
-KairoPhoto $V for Linux (x86-64) - binary distribution
-Copyright (c) 2026 the KairoPhoto authors. All rights reserved.
-
-You may use this program. No source code of KairoPhoto is provided. It comes with no warranty of any kind.
-The third-party components inside it, and their licenses, are listed in THIRD_PARTY_NOTICES.txt.
-EOF
+{
+  echo "KairoPhoto $V for Linux (x86-64). Copyright (C) 2026 aisnote. The source code: https://github.com/aisnote/kairophoto"
+  echo "Licensed under the GNU Affero General Public License version 3 (below). A commercial licence (use without the"
+  echo "AGPL's conditions, e.g. in closed-source products or services) is available: https://github.com/aisnote/kairophoto/issues"
+  echo "The third-party components inside it, and their licenses, are listed in THIRD_PARTY_NOTICES.txt."
+  echo
+  cat "$ROOT/LICENSE"
+} > "$D/LICENSE.txt"
 cat > "$D/THIRD_PARTY_NOTICES.txt" <<EOF
 Third-party software in KairoPhoto $V for Linux
 ===============================================
@@ -104,6 +108,12 @@ models/clip: Chinese-CLIP ViT-B/16 (OFA-Sys/chinese-clip-vit-base-patch16, Apach
 models/face and models/person: face-detection-retail-0004, landmarks-regression-retail-0009,
   face-reidentification-retail-0095 and person-detection-0202 (Open
   Model Zoo, Apache-2.0, https://github.com/openvinotoolkit/open_model_zoo).
+models/music (the journey film's music), all CC0 1.0 (public domain dedication), with where each says so:
+  road.ogg, chill.ogg, balance.ogg: Komiku (Loyalty Freak Music), "The road we use to travel when we were kids",
+  "Chill Out Theme", "Balance" (https://opengameart.org/content/the-road-we-use-to-travel-when-we-were-kids, /chill-out-theme,
+  /balance-0); aria.ogg: J. S. Bach, Goldberg Variations, Aria da capo, played by Kimiko Ishizaka (Open Goldberg
+  Variations, https://commons.wikimedia.org/wiki/File:Kimiko_Ishizaka_-_32_-_Aria_da_Capo_Fine.ogg). Re-encoded to Ogg Vorbis.
+models/sounds: whoosh.ogg and pop.ogg from Kenney's Interface Sounds (https://kenney.nl/assets/interface-sounds), CC0 1.0.
 models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
   https://www.naturalearthdata.com/), made by tools/make_world.py.
 models/places.tsv and models/cities.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified

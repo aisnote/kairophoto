@@ -294,9 +294,16 @@ int cmd_events(int argc, char** argv) {
 
 // the journey film: the stops of the last years; with --video, rendered by KairoFrame
 int cmd_journey(int argc, char** argv) {
-    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video"},
-                   {"show-home", "with-people", "no-photos", "no-brand"});
+    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video", "music", "photo-seconds"},
+                   {"show-home", "with-people", "no-photos", "no-brand", "no-sounds"});
     Library lib = open_library(a);
+    if (a.get("music") == "list") {                    // the music that comes with kairophoto
+        const Value list = journey_music(lib);
+        std::string t;
+        for (auto& x : list.items()) t += x["id"].str() + "  " + x["title_en"].str() + " (" + x["mood_en"].str() + ") by " + x["author"].str() + ", " + x["license"].str() + "\n";
+        emit(Value::object({{"music", list}}), t.empty() ? "no music found (models/music/music.tsv)\n" : t);
+        return 0;
+    }
     JourneyOptions o;
     o.months = a.has("months") ? int(a.num("months", 60)) : int(a.num("years", 5) * 12);
     o.from = a.get("from");
@@ -326,6 +333,12 @@ int cmd_journey(int argc, char** argv) {
     film.seconds = double(a.num("seconds", 0));
     film.photos = !a.has("no-photos");
     film.brand = !a.has("no-brand");
+    film.sounds = !a.has("no-sounds");
+    film.photo_seconds = double(a.num("photo-seconds", 3));
+    if (a.has("music")) {
+        film.music = journey_music_file(lib, a.get("music"));
+        if (film.music.empty()) throw Usage("--music: one of `kairophoto journey --music list`, or an audio file (mp3, m4a, wav, ogg, flac)");
+    }
     const std::string sep = platform::native("/");
     const std::string dir = a.has("project") ? platform::absolute(a.get("project"))
                                               : lib.data() + sep + "journey" + sep + "film-" + j["from"].str() + "-" + j["to"].str();
@@ -677,12 +690,15 @@ const Command kCommands[] = {
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
+     "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
      "  --from/--to: whole months (2021-03) or years (2021), both included; without --to: up to this month\n"
      "  --min: pictures a stop needs; --max: stops at most (default 16 for 5 years, 24 for 10; whole trips, every year's largest first, then by size)\n"
      "  --show-home: where you live (each year, the place of most days with pictures) is left out unless this is given\n"
      "  --with-people: photos of the stops may show people (without it: only photos with no face and no person found)\n"
-     "  --video: renders the film (and a picture of its end, .png beside it) with KairoFrame; --project: only writes its folder"},
+     "  --video: renders the film (and a picture of its end, .png beside it) with KairoFrame; --project: only writes its folder\n"
+     "  --music ID|FILE: music under the film (--music list: the music that comes with kairophoto, CC0); --no-sounds: no\n"
+     "  whoosh and pop; --photo-seconds: how long the photos stay at each stop (1 to 15)"},
     {"explain", "why a file has its category, flags and suggestion", "kairophoto explain <id> [--json]"},
     {"trash", "move files to the trash folder (their path below the scanned folder is kept)", "kairophoto trash <id>... | --suggested | --copies [--dry-run] [--yes] [--json]\n"
               "  --copies: every extra exact copy, each compared byte for byte with the copy kept before it moves"},

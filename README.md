@@ -37,7 +37,8 @@ kairophoto journey --video 旅程.mp4            # 旅程视频：过去 5 年�
 
 旅程视频（`journey`，网页上在“地点”里）：按时间一站站飞过去过的地方，显示年份、地名、日期和几张照片，最后是整条路线和统计；
 竖屏 9:16（也可以方形、横屏），可以直接发社交媒体。常住地（每年拍照天数最多的地方，周围 40 公里内）默认不出现在视频里，
-`--show-home` 才放进去；照片只用风景、场所类的（文档、卡片、屏幕、物品都不用），默认只用既没检测到人脸、也没检测到人（背影、远处的人也算，用 `models/person` 的人物检测模型）的照片，`--with-people` 才用有人的；按一次次旅行来选：每年最大的那次旅行先进，一次旅行最多 8 站，5 年最多 16 站、10 年 24 站（`--max`）；每站至少 10 张照片（`--min`），附近有大城市时用城市名（“东京”而不是街区名）。视频由
+`--show-home` 才放进去；照片只用风景、场所类的（文档、卡片、屏幕、物品都不用），默认只用既没检测到人脸、也没检测到人（背影、远处的人也算，用 `models/person` 的人物检测模型）的照片，`--with-people` 才用有人的；按一次次旅行来选：每年最大的那次旅行先进，一次旅行最多 8 站，5 年最多 16 站、10 年 24 站（`--max`）；每站至少 10 张照片（`--min`），附近有大城市时用城市名（“东京”而不是街区名）。背景音乐可选内置的 4 首（CC0，公有领域：`kairophoto journey --music list`）、自己的音乐文件（`--music 文件`，网页上可以从手机选）或不要；
+飞往下一站和照片出现时有轻微音效（`--no-sounds` 关掉，CC0，来自 Kenney）。视频由
 [KairoFrame](https://github.com/aisnote/kairoframe) 生成（需要另外安装），地图是 `models/world.json`（Natural Earth，公有领域，
 `tools/make_world.py` 生成）。
 
@@ -99,7 +100,11 @@ Linux 发布版：`tools/build_linux_release.sh`（在 Ubuntu 22.04 容器里构
 OpenVINO（Apache 2.0，C 接口：它的 Windows 版用 MSVC 编译，这里用 MinGW）；模型 Chinese-CLIP（Apache 2.0）、
 face-detection-retail-0004 / landmarks-regression-retail-0009 / face-reidentification-retail-0095（Apache 2.0）；地点数据 GeoNames（CC BY 4.0）。
 
-KairoPhoto 本身：MIT 许可证，见 `LICENSE`。
+KairoPhoto 本身：GNU AGPL-3.0（见 `LICENSE`），版权所有 © 2026 aisnote。按 AGPL 可以免费使用、修改、分发，商用也可以；
+条件是：分发改过的版本，或者把改过的版本通过网络提供给别人用（例如做成在线相册服务），都必须以 AGPL 公开全部源代码。
+不想受这些条件约束（例如放进闭源产品、做成不公开源代码的服务），可以购买**商业授权**：请在
+[GitHub Issues](https://github.com/aisnote/kairophoto/issues) 联系。v0.6.0 及更早的版本以 MIT 发布，仍按 MIT。
+贡献代码前请看 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 发布
 

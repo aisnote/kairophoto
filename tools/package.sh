@@ -23,6 +23,9 @@ for d in tbb12 tbbbind_2_5 tbbmalloc; do cp "$OPENVINO/3rdparty/tbb/bin/$d.dll" 
 cp "$MODELS"/clip/{image.xml,image.bin,text.xml,text.bin,vocab.txt} "$OUT/models/clip/"
 for m in face-detection-retail-0004 landmarks-regression-retail-0009 face-reidentification-retail-0095; do cp "$MODELS/face/$m".{xml,bin} "$OUT/models/face/"; done
 cp "$MODELS/person/person-detection-0202".{xml,bin} "$OUT/models/person/"
+mkdir -p "$OUT/models/music" "$OUT/models/sounds"
+cp "$MODELS"/music/{music.tsv,road.ogg,aria.ogg,chill.ogg,balance.ogg} "$OUT/models/music/"
+cp "$MODELS"/sounds/{whoosh.ogg,pop.ogg} "$OUT/models/sounds/"
 cp "$MODELS/places.tsv" "$MODELS/cities.tsv" "$MODELS/world.json" "$OUT/models/"
 cp "$ROOT/tools/get-ffmpeg.ps1" "$OUT/"
 
@@ -52,7 +55,9 @@ The data is provided "as is" without warranty or any representation of accuracy,
 EOF
 
 {
-  echo "KairoPhoto $V for Windows (64-bit). The source code: https://github.com/aisnote/kairophoto"
+  echo "KairoPhoto $V for Windows (64-bit). Copyright (C) 2026 aisnote. The source code: https://github.com/aisnote/kairophoto"
+  echo "Licensed under the GNU Affero General Public License version 3 (below). A commercial licence (use without the"
+  echo "AGPL's conditions, e.g. in closed-source products or services) is available: https://github.com/aisnote/kairophoto/issues"
   echo "The third-party components inside it, and their licenses, are listed in THIRD_PARTY_NOTICES.txt."
   echo
   cat "$ROOT/LICENSE"
@@ -79,6 +84,12 @@ models/clip: Chinese-CLIP ViT-B/16 (OFA-Sys/chinese-clip-vit-base-patch16, Apach
 models/face and models/person: face-detection-retail-0004, landmarks-regression-retail-0009,
   face-reidentification-retail-0095 and person-detection-0202 (Open
   Model Zoo, Apache-2.0, https://github.com/openvinotoolkit/open_model_zoo).
+models/music (the journey film's music), all CC0 1.0 (public domain dedication), with where each says so:
+  road.ogg, chill.ogg, balance.ogg: Komiku (Loyalty Freak Music), "The road we use to travel when we were kids",
+  "Chill Out Theme", "Balance" (https://opengameart.org/content/the-road-we-use-to-travel-when-we-were-kids, /chill-out-theme,
+  /balance-0); aria.ogg: J. S. Bach, Goldberg Variations, Aria da capo, played by Kimiko Ishizaka (Open Goldberg
+  Variations, https://commons.wikimedia.org/wiki/File:Kimiko_Ishizaka_-_32_-_Aria_da_Capo_Fine.ogg). Re-encoded to Ogg Vorbis.
+models/sounds: whoosh.ogg and pop.ogg from Kenney's Interface Sounds (https://kenney.nl/assets/interface-sounds), CC0 1.0.
 models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
   https://www.naturalearthdata.com/), made by tools/make_world.py.
 models/places.tsv and models/cities.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified

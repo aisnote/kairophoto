@@ -33,8 +33,17 @@ struct JourneyFilm {
     int width = 1080, height = 1920;
     double seconds = 0;          // 0: from the number of stops (about 2.5 s a stop)
     bool photos = true;          // the stops' photos on cards
+    double photo_seconds = 3;    // how long the photos stay whole at a stop (the place alone before, their fading after)
     bool brand = true;           // "KairoPhoto" at the end
+    std::string music;           // an audio file played under the film, faded in and out ("": none)
+    bool sounds = true;          // a soft whoosh for each flight, a soft pop for each photo (models/sounds)
 };
+
+// The music that comes with kairophoto (models/music/music.tsv: id, file, title, English title, mood, English mood,
+// author, where its licence is stated): [{id, title, title_en, mood, mood_en, author, license}]
+json::Value journey_music(Library& lib);
+// The file of a music by its id, or a file path as it is; "" when there is no such music or file
+std::string journey_music_file(Library& lib, const std::string& id_or_path);
 
 // Writes dir/index.html and dir/assets/ (the data, the world map, each photo's large picture, made when missing).
 // The film's length in seconds, or -1 with `error` set.
