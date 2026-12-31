@@ -123,12 +123,26 @@ main { padding:12px 16px 60px; }
 #poster { position:fixed; inset:0; background:rgba(0,0,0,.82); display:none; z-index:25; overflow:auto; padding:16px; }
 #poster.on { display:block; }
 #poster .box { max-width:460px; margin:0 auto; }
-#poster .pic { aspect-ratio:4/5; background:#1a1d23; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--dim); text-align:center; }
-#poster .pic img { width:100%; height:100%; display:block; -webkit-touch-callout:default; }
+#ptmpl { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+#ptmpl .chip { margin:0; }
+#poster .pic { min-height:min(110vw,460px); background:#1a1d23; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--dim); text-align:center; }
+#poster .pic:has(img) { min-height:0; }
+#poster .pic img { width:100%; height:auto; display:block; -webkit-touch-callout:default; }
 #poster .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px; }
 #poster input[type=text] { flex:1; min-width:0; font:inherit; font-size:16px; padding:8px 10px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; }
 #poster .hint { color:var(--dim); margin-top:10px; font-size:14px; }
 #poster .hint.warn { color:#ffc94d; }
+#poster .under { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-top:12px; }
+#poster .under .hint { margin-top:4px; }
+#poster .under button { flex:none; }
+#ppick { position:fixed; inset:0; background:var(--bg); display:none; flex-direction:column; z-index:26; }
+#ppick.on { display:flex; }
+#ppick .bar { display:flex; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
+#ppick .bar input { flex:1; min-width:0; font:inherit; font-size:16px; padding:8px 10px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; }
+#pgrid { flex:1; overflow:auto; padding:4px; display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:4px; align-content:start; overflow-anchor:none; }
+#pgrid img { width:100%; aspect-ratio:1; object-fit:cover; display:block; background:var(--panel); border-radius:3px; cursor:pointer; }
+#pgrid img.on { outline:3px solid var(--acc); outline-offset:-3px; }
+#pgrid .note { grid-column:1/-1; text-align:center; color:var(--dim); padding:14px; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#2b3240; padding:8px 16px; border-radius:8px; display:none; z-index:20; }
 #vbar { display:none; }
 /* the flat lists: only the rows on screen exist; the grid is as tall as all of them */
@@ -228,11 +242,12 @@ main { padding:12px 16px 60px; }
   <div id="vbar"><button id="vinfo">信息</button><a id="vdl" href="#"><button>下载</button></a><button id="vposter">新年海报</button><span style="flex:1"></span><button id="vact" class="danger">移到回收站</button></div>
 </div>
 <div id="toast"></div>
-<div id="poster"><div class="box"><div class="pic" id="ppic"></div>
-  <div class="hint" id="phint"></div><div class="hint warn" id="pwarn"></div>
-  <div class="row"><input type="text" id="pcap" maxlength="120"></div>
+<div id="poster"><div class="box"><div id="ptmpl"></div><div class="pic" id="ppic"></div>
+  <div class="under"><div><div class="hint" id="phint"></div><div class="hint warn" id="pwarn"></div></div><button id="pchange">换照片</button></div>
+  <div class="row"><input type="text" id="pcap" maxlength="120"><button id="pnext">换一句</button></div>
   <div class="row"><label class="dim"><input type="checkbox" id="pplace" checked> <span id="pplacet">地点和年月</span></label><span style="flex:1"></span>
-    <button id="pclose">关闭</button><button id="premake">更新</button><a id="psave"><button class="primary" id="psavet">下载</button></a></div></div></div>
+    <button id="pclose">关闭</button><button id="premake">应用文字</button><a id="psave"><button class="primary" id="psavet">下载</button></a></div></div></div>
+<div id="ppick"><div class="bar"><input type="search" id="pq" enterkeyhint="search"><button id="pqclose">取消</button></div><div id="pgrid"></div></div>
 <div id="ask"><div class="box"><div class="msg" id="askmsg"></div>
   <label><input type="checkbox" id="asknever"><span id="asknevert">以后不再提醒</span></label>
   <div class="btns"><button id="askno">取消</button><button id="askok" class="primary">确定</button></div></div></div>
@@ -872,7 +887,7 @@ const phone = matchMedia("(max-width: 760px)");
   $("selall").textContent = "Select all loaded"; $("selnone").textContent = "Clear";
   $("restore").textContent = "Restore"; $("trash").textContent = "Move to trash";
   $("vinfo").textContent = "Info"; $("vdl").querySelector("button").textContent = "Download"; $("vact").textContent = "Move to trash"; $("vposter").textContent = "New Year poster";
-  $("pplacet").textContent = "Place and month"; $("pclose").textContent = "Close"; $("premake").textContent = "Update"; $("psavet").textContent = "Download";
+  $("pplacet").textContent = "Place and month"; $("pclose").textContent = "Close"; $("premake").textContent = "Apply words"; $("pnext").textContent = "Another"; $("pchange").textContent = "Change photo"; $("pqclose").textContent = "Cancel"; $("psavet").textContent = "Download";
   $("fs").title = "Drag to scroll fast";
   $("asknevert").textContent = "Don't ask again"; $("askno").textContent = "Cancel"; $("askok").textContent = "OK";
   $("trashaskt").textContent = "Ask before moving to trash";
@@ -1326,31 +1341,123 @@ async function open(i) {
 }
 // ------------------------------------------------------------------------------------------------ the New Year's poster
 // Made on the computer by KairoFrame in a few seconds; shown as a plain picture: a long press on it shares or saves it.
-function openPoster(id) {
-  $("pcap").value = ""; $("pcap").placeholder = T("写一句祝福（不写就用默认的）", "Your own line (or leave the default)");
-  $("poster").classList.add("on");
-  let asked = 0;
-  const make = async () => {
-    const n = ++asked;
-    $("ppic").textContent = T("正在生成海报…", "Making the poster…"); $("phint").textContent = $("pwarn").textContent = "";
-    $("premake").disabled = true; $("psave").style.visibility = "hidden";
+// Another photo for the poster: a grid of the list one came from, beginning near the photo in use, going on both ways;
+// or what a search finds (by content when the AI is there, else by path)
+function pickPhoto(id, done) {
+  const N = 90, grid = $("pgrid"), box = $("pq"), ai = stats && stats.ai && stats.ai.available;
+  let lo = 0, hi = 0, all = 0, busy = false, run = 0, timer = 0;
+  // the open list, when it is one of files in order; else all the photos
+  const listed = flat && !searching(), url = off => listed ? query(off, N) : "/api/files?" + new URLSearchParams({ limit:N, offset:off, sort:"taken" });
+  const pics = files => files.filter(f => f.kind === "photo").map(f => `<img src="/thumb/${f.id}.webp" loading="lazy" alt="" data-id="${f.id}"${f.id === id ? ' class="on"' : ""}>`).join("");
+  const note = t => { grid.innerHTML = `<div class="note">${esc(t)}</div>`; };
+  const close = () => { run++; clearTimeout(timer); $("ppick").classList.remove("on"); grid.innerHTML = ""; grid.onscroll = null; };
+  async function add(up) {
+    if (busy || box.value.trim() || (up ? lo <= 0 : hi >= all)) return;
+    busy = true;
+    const n = run, from = up ? Math.max(0, lo - N) : hi, upTo = up ? lo : Infinity;
     try {
-      const r = await api("/api/poster", { id, caption:$("pcap").value.trim(), lang:LANG, place:$("pplace").checked });
+      const r = await api(url(from));
+      if (n !== run) return;
+      const files = r.files.slice(0, upTo - from), h = grid.scrollHeight;
+      grid.insertAdjacentHTML(up ? "afterbegin" : "beforeend", pics(files));
+      if (up) { lo = from; grid.scrollTop += grid.scrollHeight - h; } else { hi = from + r.files.length; all = r.files.length ? r.total : hi; }
+    } catch (e) { if (n === run) toast(e.message); }
+    finally { busy = false; }
+    if (n === run && !up && hi < all && grid.scrollHeight <= grid.clientHeight + 200) add(false);      // few photos among videos
+  }
+  async function start() {
+    const n = ++run, text = box.value.trim();
+    busy = false; note(T("加载中…", "Loading…"));
+    try {
+      if (text) {
+        const r = await api(ai ? "/api/search?" + new URLSearchParams({ text, kind:"photo", limit:120 }) : "/api/files?" + new URLSearchParams({ q:text, kind:"photo", limit:300, offset:0, sort:"taken" }));
+        if (n !== run) return;
+        if (r.files.length) { grid.innerHTML = pics(r.files); grid.scrollTop = 0; } else note(T("没有找到", "Nothing found"));
+        return;
+      }
+      lo = hi = listed && cur > 0 ? Math.max(0, cur - 30) : 0; all = Infinity; grid.innerHTML = "";
+      await add(false);
+      if (n !== run) return;
+      const on = grid.querySelector(".on");
+      if (on) on.scrollIntoView({ block:"center" });
+      if (!grid.children.length) note(T("没有照片", "No photos"));
+    } catch (e) { if (n === run) note(e.message); }
+  }
+  box.value = ""; box.placeholder = ai ? T("搜照片，如：海边的日落", "Search, e.g. sunset at the beach") : T("按路径、地点搜", "Search by path or place");
+  box.oninput = () => { clearTimeout(timer); timer = setTimeout(start, 450); };
+  box.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { clearTimeout(timer); box.blur(); start(); } };
+  grid.onscroll = () => { if (grid.scrollTop < 500) add(true); if (grid.scrollTop + grid.clientHeight > grid.scrollHeight - 900) add(false); };
+  grid.onclick = e => { const i = e.target.closest("img[data-id]"); if (i) { close(); done(+i.dataset.id); } };
+  $("pqclose").onclick = close;
+  $("ppick").classList.add("on");
+  start();
+}
+const POSTERS = [["night", "夜空", "Night"], ["red", "红金", "Red and gold"], ["palette", "取色", "Palette"], ["polaroid", "拍立得", "Instant"], ["blank", "留白", "Blank"], ["window", "数字窗", "Window"]];
+function openPoster(id) {
+  let tmpl = POSTERS[0][0], asked = 0, applied = "", lines = [], at = 0;
+  try { const v = localStorage.getItem("kp.poster"); if (POSTERS.some(p => p[0] === v)) tmpl = v; } catch (e) {}
+  const made = new Map();                                   // what was made since this was opened: shown again at once
+  $("pcap").value = ""; $("poster").classList.add("on");
+  const words = () => $("pcap").value.trim();
+  // the lines used lately (on this device): a photo gets one not seen for a while
+  const seen = () => { try { return JSON.parse(localStorage.getItem("kp.lines")) || []; } catch (e) { return []; } };
+  const say = () => {
+    const line = lines[at] || "";
+    $("pcap").value = line;
+    if (line) try { localStorage.setItem("kp.lines", JSON.stringify([line, ...seen().filter(x => x !== line)].slice(0, 60))); } catch (e) {}
+  };
+  // a photo: its own lines first (chosen on the computer by what it shows), then its poster
+  const begin = async () => {
+    const n = ++asked;
+    $("ppic").textContent = T("正在为这张照片选一句话…", "Finding words for this photo…"); $("phint").textContent = $("pwarn").textContent = ""; $("psave").style.visibility = "hidden";
+    try { lines = (await api(`/api/poster/words?id=${id}&lang=${LANG}&place=${$("pplace").checked ? 1 : 0}`)).lines; } catch (e) { lines = []; }
+    if (n !== asked || !$("poster").classList.contains("on")) return;
+    const old = seen(), fresh = lines.slice(0, 5).findIndex(x => !old.includes(x));
+    // all of the best ones seen: the one seen longest ago
+    at = fresh >= 0 ? fresh : lines.slice(0, 5).reduce((m, x, i) => old.indexOf(x) > old.indexOf(lines[m]) ? i : m, 0);
+    say(); make();
+  };
+  const paint = () => {
+    $("ptmpl").innerHTML = POSTERS.map(p => `<span class="chip${p[0] === tmpl ? " on" : ""}" data-t="${p[0]}">${T(p[1], p[2])}</span>`).join("");
+    $("premake").disabled = words() === applied;            // only when the words differ from the picture's
+  };
+  const make = async () => {
+    const n = ++asked, text = words(), key = JSON.stringify([tmpl, text, $("pplace").checked]);
+    applied = words(); paint();
+    $("phint").textContent = $("pwarn").textContent = ""; $("psave").style.visibility = "hidden";
+    try {
+      let r = made.get(key);
+      if (!r) {
+        $("ppic").textContent = T("正在生成海报…", "Making the poster…");
+        r = await api("/api/poster", { id, template:tmpl, caption:text, lang:LANG, place:$("pplace").checked });
+        r.url = r.image + "?v=" + Date.now();
+        // one file a template on the computer: what was made in it before is gone
+        for (const k of [...made.keys()]) if (JSON.parse(k)[0] === r.template) made.delete(k);
+        made.set(key, r);
+      }
       if (n !== asked || !$("poster").classList.contains("on")) return;
       const img = new Image();
-      img.src = r.image + "?v=" + Date.now(); img.alt = "Happy New Year " + r.year;
+      img.src = r.url; img.alt = "Happy New Year " + r.year;
       $("ppic").replaceChildren(img);
       $("phint").textContent = phone.matches ? T("长按图片就能分享或存到相册。", "Press and hold the picture to share or save it.") : "";
       if (r.people) $("pwarn").textContent = T("照片里有人，确认后再分享。", "There are people in this photo: check before you share it.");
       $("psave").href = r.image + "?download=1"; $("psave").style.visibility = "";
-    } catch (e) { if (n === asked) $("ppic").textContent = e.message; }
-    $("premake").disabled = false;
+    } catch (e) { if (n === asked) { $("ppic").textContent = e.message; applied = null; paint(); } }
   };
+  $("ptmpl").onclick = e => {
+    const c = e.target.closest(".chip");
+    if (!c || c.dataset.t === tmpl) return;
+    tmpl = c.dataset.t; try { localStorage.setItem("kp.poster", tmpl); } catch (e) {}
+    make();
+  };
+  $("pchange").onclick = () => pickPhoto(id, other => { if (other !== id) { id = other; made.clear(); begin(); } });
+  $("pnext").onclick = () => { if (!lines.length) return begin(); at = (at + 1) % lines.length; say(); make(); };
   $("premake").onclick = make;
   $("pplace").onchange = make;
-  $("pcap").onkeydown = e => { if (e.key === "Enter") make(); };
-  $("pclose").onclick = () => { asked++; $("poster").classList.remove("on"); };
-  make();
+  $("pcap").oninput = paint;
+  $("pcap").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { $("pcap").blur(); make(); } };
+  $("pclose").onclick = () => { asked++; $("poster").classList.remove("on"); $("ppic").textContent = ""; };
+  begin();
 }
 $("vinfo").onclick = () => $("side").classList.toggle("show");
 // swipe left or right for the next or previous picture
@@ -1366,6 +1473,7 @@ $("close").onclick = closeView;
 $("prev").onclick = () => open(cur - 1);
 $("next").onclick = () => { if (cur + 1 >= items.length && !flat) more().then(() => open(cur + 1)); else open(cur + 1); };
 document.addEventListener("keydown", e => {
+  if ($("ppick").classList.contains("on")) { if (e.key === "Escape") $("pqclose").onclick(); return; }
   if ($("poster").classList.contains("on")) { if (e.key === "Escape") $("pclose").onclick(); return; }
   if (cur < 0 || $("ask").classList.contains("on")) return;
   if (e.key === "Escape") closeView();

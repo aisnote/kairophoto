@@ -158,9 +158,11 @@
       for (let y = 0; y < lim; y++) for (let x = 0; x < gw; x++) if (big || (x / q > X0 && x / q < X1 && y / q > Y0)) sky[y * gw + x] = 0;
     }
     let skyN = 0, skyL = 0;
-    for (let i = 0; i < gw * lim; i++) if (sky[i]) { skyN++; skyL += lum[i]; }
+    let rough = 0;
+    for (let i = 0; i < gw * lim; i++) if (sky[i]) { skyN++; skyL += lum[i]; if (i % gw < gw - 1) rough += apart(i, i + 1); }
+    rough /= Math.max(1, skyN);              // a sky is smooth (2 to 8 on photos tried); dark woods, as one colour, 16
     const share = skyN / (gw * lim), isSky = (x, y) => x >= 0 && y >= 0 && x < W && y < lim / q && sky[(y * q | 0) * gw + (x * q | 0)];
-    if (share > .16) {
+    if (share > .16 && rough < 11) {
       // the sky, and only the sky (what stands in it keeps its contrast), a little towards dusk from the top
       const a = clamp((skyL / skyN - .2) * 1.3, 0, .6), dk = document.createElement("canvas");
       dk.width = gw; dk.height = gh;
@@ -202,7 +204,7 @@
           v += Math.abs(x / W - .5) * 3;                            // rather to a side than in the middle
           if (!best || v > best.v) best = { x, y, r, v };
         }
-        if (best && best.v > 13) bursts.push(best);
+        if (best && best.v > 17) bursts.push(best);           // most of it in open sky, or none
       }
       // each star of a shell leaves a trail of embers: dense and white-hot at its head, thinner and dimmer behind,
       // slowing down and sinking as it goes

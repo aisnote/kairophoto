@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<title>KairoPhoto poster: New Year frames</title>
+<!-- One photo in a New Year's frame, one frame drawn by KairoFrame: the photo whole and untouched, every word in the
+     frame below it. kairophoto writes this page with assets/data.js. The styles (P.template): blank, palette, red,
+     night, polaroid. P.box: where the photo goes, worked out by poster.cpp with the page's height. -->
+<script src="assets/data.js"></script>
+<style>
+  html, body { margin: 0; }
+  #root { position: relative; overflow: hidden; }
+  #root > * { position: absolute; }
+  canvas { left: 0; top: 0; }
+  .t { white-space: nowrap; line-height: 1; }
+  .cap { line-height: 1.5; text-wrap: balance; }
+  .bodoni { font-family: "Bodoni Moda", serif; }
+  .song { font-family: "Noto Serif SC", serif; font-weight: 500; }
+  .sans { font-family: "Noto Sans SC", sans-serif; font-weight: 400; }
+  .wide { font-family: "Unbounded", sans-serif; font-weight: 800; }
+  .brush { font-family: "Ma Shan Zheng", cursive; font-weight: 400; }
+  .pen { font-family: "Caveat", "Long Cang", cursive; font-weight: 600; }
+  .gold { background: linear-gradient(176deg, #fff0c2 8%, #eec56f 48%, #c98f35 96%); -webkit-background-clip: text; background-clip: text; color: transparent; padding: .12em .06em; margin: -.12em -.06em; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-width="{{W}}" data-height="{{H}}" data-duration="1" data-no-timeline>
+  <canvas id="back"></canvas>
+  <canvas id="photo"></canvas>
+</div>
+<script>
+(function () {
+  "use strict";
+  const P = window.KP_POSTER, W = P.width, H = P.height, u = W / 1080, root = document.getElementById("root"), zh = P.lang === "zh";
+  const [bx, by, bw, bh] = P.box, foot = by + bh;                    // the photo's place; foot: where the words' room begins
+  const back = document.getElementById("back"), b = back.getContext("2d"), photo = document.getElementById("photo");
+  back.width = W; back.height = H;
+  const clamp = (v, a, z) => Math.max(a, Math.min(z, v));
+  function seeded(s) { return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function toHsl(r, g, v) {
+    r /= 255; g /= 255; v /= 255;
+    const x = Math.max(r, g, v), n = Math.min(r, g, v), d = x - n, l = (x + n) / 2;
+    if (!d) return [0, 0, l * 100];
+    const h = x === r ? ((g - v) / d + 6) % 6 : x === g ? (v - r) / d + 2 : (r - g) / d + 4;
+    return [h * 60, d / (1 - Math.abs(2 * l - 1)) * 100, l * 100];
+  }
+  // a line of words; css: left/right/top in units of the page (1080 wide) or anything else as it is
+  function put(text, cls, css, parent) {
+    if (!text) return null;
+    const e = document.createElement("div");
+    e.className = cls; e.textContent = text;
+    for (const k in css) e.style[k] = typeof css[k] === "number" && !/weight|opacity|line/i.test(k) ? css[k] * u + "px" : css[k];
+    (parent || root).appendChild(e);
+    return e;
+  }
+  // makes an element's font smaller until it is at most w wide and h high (units)
+  function fit(e, w, h) {
+    if (!e) return;
+    for (let s = parseFloat(e.style.fontSize); s > 12 * u && (e.scrollWidth > w * u + 1 || e.offsetHeight > h * u + 1); s -= u) e.style.fontSize = s + "px";
+  }
+
+  // the photo at its exact size, resampled once and lightly sharpened
+  async function drawPhoto(img, cv, x, y) {
+    const w = Math.round(bw), h = Math.round(bh);
+    cv.width = w; cv.height = h; cv.style.left = x + "px"; cv.style.top = y + "px";
+    const c = cv.getContext("2d");
+    c.drawImage(await createImageBitmap(img, { resizeWidth: w, resizeHeight: h, resizeQuality: "high" }), 0, 0);
+    if (w < img.naturalWidth * .98) {
+      const D = c.getImageData(0, 0, w, h), A = D.data, B = new Uint8ClampedArray(A), row = w * 4;
+      for (let j = 1; j < h - 1; j++) for (let i = j * row + 4, e = (j + 1) * row - 4; i < e; i++) if ((i & 3) !== 3)
+        A[i] = B[i] + .14 * (4 * B[i] - B[i - 4] - B[i + 4] - B[i - row] - B[i + row]);
+      c.putImageData(D, 0, 0);
+    }
+  }
+
+  // the photo's own colours: n of them, the ones it has most of and that differ (k-means over a small copy, in Lab)
+  function palette(img, n) {
+    const g = document.createElement("canvas"); g.width = g.height = 72;
+    const c = g.getContext("2d"); c.drawImage(img, 0, 0, 72, 72);
+    const d = c.getImageData(0, 0, 72, 72).data, pts = [];
+    const lin = v => (v /= 255) <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4), f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = lin(d[i]), gg = lin(d[i + 1]), v = lin(d[i + 2]);
+      const X = f((.4124 * r + .3576 * gg + .1805 * v) / .9505), Y = f(.2126 * r + .7152 * gg + .0722 * v), Z = f((.0193 * r + .1192 * gg + .9505 * v) / 1.089);
+      pts.push([116 * Y - 16, 500 * (X - Y), 200 * (Y - Z), d[i], d[i + 1], d[i + 2]]);
+    }
+    const D = (p, q) => (p[0] - q[0]) ** 2 * .6 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2, K = 9, cs = [pts[2600]];
+    while (cs.length < K) { let best = pts[0], m = -1; for (const p of pts) { const e = Math.min(...cs.map(q => D(p, q))); if (e > m) { m = e; best = p; } } cs.push(best); }
+    let count;
+    for (let it = 0; it < 12; it++) {
+      const s = cs.map(() => [0, 0, 0, 0, 0, 0, 0]);
+      for (const p of pts) { let k = 0, m = 1e9; cs.forEach((q, i) => { const e = D(p, q); if (e < m) { m = e; k = i; } }); for (let i = 0; i < 6; i++) s[k][i] += p[i]; s[k][6]++; }
+      s.forEach((t, i) => { if (t[6]) cs[i] = t.slice(0, 6).map(v => v / t[6]); }); count = s.map(t => t[6]);
+    }
+    // the most telling: large or vivid, each unlike those taken before, and readable on white
+    const all = cs.map((q, i) => ({ q, n: count[i] / pts.length, chroma: Math.hypot(q[1], q[2]) })).filter(e => e.n > .004), out = [];
+    while (out.length < n && all.length) {
+      let bi = 0, bs = -1;
+      all.forEach((e, i) => { const far = out.length ? Math.min(...out.map(o => Math.sqrt(D(o.q, e.q)))) : 40, v = (Math.sqrt(e.n) + e.chroma / 55) * Math.min(far, 45); if (v > bs) { bs = v; bi = i; } });
+      out.push(all.splice(bi, 1)[0]);
+    }
+    while (out.length < n) out.push(out[out.length % Math.max(1, out.length)]);
+    return out.map(e => { const [h, s, l] = toHsl(e.q[3], e.q[4], e.q[5]); return { h, s: s < 8 ? s : clamp(s * 1.12, 0, 88), l, n: e.n }; });
+  }
+  const css = (c, l) => `hsl(${c.h.toFixed(0)},${c.s.toFixed(0)}%,${(l === undefined ? c.l : l).toFixed(0)}%)`;
+
+  // a firework: stars leaving trails of embers, dense and white-hot at their heads, slowing down and sinking
+  function burst(s, rnd, x0, y0, r, h) {
+    const small = Math.min(1.2, r / (235 * u)), stars = Math.round(34 + 105 * small);
+    s.globalCompositeOperation = "lighter";
+    const g = s.createRadialGradient(x0, y0, 0, x0, y0, r * 1.5);
+    g.addColorStop(0, `hsla(${h},85%,55%,.26)`); g.addColorStop(.4, `hsla(${h},85%,45%,.09)`); g.addColorStop(1, `hsla(${h},85%,45%,0)`);
+    s.fillStyle = g; s.fillRect(x0 - r * 1.5, y0 - r * 1.5, r * 3, r * 3);
+    for (let i = 0; i < stars; i++) {
+      const t = rnd() * 6.283, cz = rnd() * 2 - 1, out = Math.sqrt(1 - cz * cz) * (.86 + .2 * rnd()), sink = r * (.2 + .1 * rnd()), N = Math.round((100 * out + 20) * (.35 + .65 * small));
+      for (let j = 0; j <= N; j++) {
+        const f = .14 + .86 * j / N, d = r * out * (1 - Math.pow(1 - f, 1.7)), x = x0 + Math.cos(t) * d, y = y0 + Math.sin(t) * d + sink * f * f, w = Math.pow(f, 2.2);
+        if (rnd() > .4 + .6 * w) continue;
+        s.fillStyle = `hsla(${h + 6 * w},100%,${58 + 34 * w}%,${.16 + .74 * w})`;
+        s.beginPath(); s.arc(x + (rnd() - .5) * (1 - w) * 1.6 * u, y + (rnd() - .5) * (1 - w) * 1.6 * u, (.7 + 1.15 * w) * u * (.6 + .4 * small), 0, 7); s.fill();
+        if (j === N) { const z = 9 * u * (.45 + .55 * small), q = s.createRadialGradient(x, y, 0, x, y, z); q.addColorStop(0, `hsla(${h},100%,90%,.9)`); q.addColorStop(.25, `hsla(${h},100%,70%,.45)`); q.addColorStop(1, `hsla(${h},100%,60%,0)`); s.fillStyle = q; s.fillRect(x - z, y - z, 2 * z, 2 * z); }
+      }
+    }
+    s.globalCompositeOperation = "source-over";
+  }
+
+  const F = foot / u, B = H / u;                                      // the words' room, in units: from F to B
+  const styles = {
+    // a gallery's mount: white, a hairline, the year large and light
+    async blank(img) {
+      b.fillStyle = "#fafaf8"; b.fillRect(0, 0, W, H);
+      await drawPhoto(img, photo, bx, by);
+      const y = F + (B - F) / 2, L = bw / u > 700 ? bx / u : 60;      // the words end where the photo does
+      put(P.year, "t bodoni", { left: L - 6, top: y - 92, fontSize: 184, fontWeight: 400, letterSpacing: "-.045em", color: "#17181a" });
+      const r = put("", "", {}) || document.createElement("div");
+      r.style.cssText = `right:${L * u}px;top:${(y - 76) * u}px;width:${470 * u}px;height:${152 * u}px;text-align:right;display:flex;flex-direction:column;justify-content:space-between`;
+      root.appendChild(r);
+      put(P.wish, "t bodoni", { fontSize: 54, fontStyle: "italic", fontWeight: 500, color: "#17181a" }, r);
+      fit(put(P.caption, "cap song", { fontSize: 25, color: "#17181a" }, r), 470, 76);
+      put([P.meta, P.brand].filter(Boolean).join(" · "), "t sans", { fontSize: 19, color: "#85868a" }, r);
+    },
+    // the year in four colours taken from the photo
+    async palette(img) {
+      b.fillStyle = "#ffffff"; b.fillRect(0, 0, W, H);
+      await drawPhoto(img, photo, bx, by);
+      const cs = palette(img, 4).sort((p, q) => p.l - q.l), L = 56;
+      const row = document.createElement("div");
+      row.style.cssText = `left:${L * u}px;top:${(F + 46) * u}px;width:${(1080 - 2 * L) * u}px;display:flex;justify-content:space-between;line-height:.74;height:${238 * u}px`;
+      root.appendChild(row);
+      [...P.year].forEach((ch, i) => { const e = put(ch, "wide", { fontSize: 322, letterSpacing: "0", color: css(cs[i % 4], clamp(cs[i % 4].l, 16, 74)) }, row); e.style.lineHeight = ".74"; });
+      for (let s = 322; s > 100 && row.scrollWidth > row.clientWidth + 1; s -= 2) for (const e of row.children) e.style.fontSize = s * u + "px";
+      const ink = css(cs[0], 15);
+      const left = put(P.wish, "t bodoni", { left: L, top: F + 322, fontSize: 50, fontStyle: "italic", fontWeight: 600, color: ink });
+      fit(put(P.caption, "cap song", { left: L, top: F + 384, width: 560, fontSize: 25, color: ink }), 560, 78);
+      const m = document.createElement("div");
+      m.style.cssText = `right:${L * u}px;top:${(F + 392) * u}px;text-align:right;font-size:${20 * u}px;line-height:1.7;color:#85868a`; m.className = "sans";
+      for (const t of [P.meta, P.brand]) if (t) { const e = document.createElement("div"); e.textContent = t; m.appendChild(e); }
+      root.appendChild(m);
+      void left;
+    },
+    // red and gold, for the Spring Festival's side of the family
+    async red(img) {
+      const g = b.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, H * .75);
+      g.addColorStop(0, "#c01a22"); g.addColorStop(1, "#8d0c15"); b.fillStyle = g; b.fillRect(0, 0, W, H);
+      // waves (three rings each, row over row), a shade above the ground
+      const R = 46 * u; b.lineWidth = 1.5 * u; b.strokeStyle = "rgba(255,196,120,.13)";
+      for (let j = 0, y = -R; y < H + 2 * R; y += R / 2, j++) for (let x = (j % 2 ? R : 0) - R; x < W + 2 * R; x += 2 * R) {
+        const p = new Path2D(); p.arc(x, y, R, Math.PI, 2 * Math.PI);
+        for (const q of [1, .68, .36]) { b.save(); b.beginPath(); b.rect(x - R, y - R, 2 * R, R / 2 + .5 * u); b.arc(x, y, R * q, 0, 7); b.restore(); b.beginPath(); b.arc(x, y, R * q, Math.PI * 1.0, Math.PI * 2); b.save(); const c = new Path2D(); c.rect(x - R - u, y - R - u, 2 * R + 2 * u, R / 2 + (q < 1 ? R * .5 : R * .5)); b.clip(c); b.stroke(); b.restore(); }
+      }
+      const gold = b.createLinearGradient(0, 0, W, H); gold.addColorStop(0, "#f7dc9b"); gold.addColorStop(.5, "#d8a04a"); gold.addColorStop(1, "#f3d48d");
+      // the page's edge: two lines with stepped corners
+      const frame = (m, k, lw) => { b.lineWidth = lw; b.strokeStyle = gold; b.beginPath(); const x0 = m, y0 = m, x1 = W - m, y1 = H - m;
+        b.moveTo(x0 + k, y0); b.lineTo(x1 - k, y0); b.lineTo(x1 - k, y0 + k); b.lineTo(x1, y0 + k); b.lineTo(x1, y1 - k); b.lineTo(x1 - k, y1 - k); b.lineTo(x1 - k, y1); b.lineTo(x0 + k, y1); b.lineTo(x0 + k, y1 - k); b.lineTo(x0, y1 - k); b.lineTo(x0, y0 + k); b.lineTo(x0 + k, y0 + k); b.closePath(); b.stroke(); };
+      frame(24 * u, 20 * u, 3 * u); frame(33 * u, 20 * u, 1.2 * u);
+      b.fillStyle = gold; b.fillRect(bx - 7 * u, by - 7 * u, bw + 14 * u, bh + 14 * u);
+      b.fillStyle = "#8d0c15"; b.fillRect(bx - 3 * u, by - 3 * u, bw + 6 * u, bh + 6 * u);
+      await drawPhoto(img, photo, bx, by);
+      const L = 76;
+      if (zh) put("新年快乐", "t brush gold", { left: L, top: F + 50, fontSize: 158, letterSpacing: ".01em" });
+      else put(P.wish, "t bodoni gold", { left: L, top: F + 70, fontSize: 90, fontStyle: "italic", fontWeight: 600, letterSpacing: "-.02em" });
+      put(P.year, "t bodoni gold", { right: L, top: F + 60, fontSize: zh ? 116 : 100, fontWeight: 500, letterSpacing: "-.02em" });
+      fit(put(P.caption, "cap song", { left: L, top: F + 230, width: 560, fontSize: 27, color: "#ffe9c0" }), 560, 84);
+      const m = document.createElement("div");
+      m.className = "sans"; m.style.cssText = `right:${L * u}px;top:${(F + 196) * u}px;text-align:right;font-size:${20 * u}px;line-height:1.75;color:rgba(255,226,176,.78)`;
+      for (const t of [zh ? P.wish : "", P.meta, P.brand]) if (t) { const e = document.createElement("div"); e.textContent = t; m.appendChild(e); }
+      root.appendChild(m);
+    },
+    // midnight: the fireworks go up behind the photo, over the words' room
+    async night(img) {
+      const g = b.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "#070a18"); g.addColorStop(.6, "#0c1230"); g.addColorStop(1, "#1a1a44"); b.fillStyle = g; b.fillRect(0, 0, W, H);
+      const rnd = seeded(P.seed);
+      for (let i = 0; i < 260; i++) { b.fillStyle = `rgba(255,255,255,${.12 + .5 * rnd() ** 3})`; b.beginPath(); b.arc(rnd() * W, rnd() * H, (.5 + .9 * rnd()) * u, 0, 7); b.fill(); }
+      burst(b, rnd, 150 * u, foot + 96 * u, 236 * u, 40); burst(b, rnd, 940 * u, foot + 66 * u, 250 * u, 12); burst(b, rnd, 742 * u, foot + 236 * u, 84 * u, 44); burst(b, rnd, 330 * u, foot + 292 * u, 70 * u, 200);
+      burst(b, rnd, 1010 * u, by + bh * .12, 170 * u, 42); burst(b, rnd, 60 * u, by + bh * .3, 150 * u, 200);
+      // the words' ground, a little darker, for them to stand out from the lights
+      const d = b.createRadialGradient(W / 2, foot + 190 * u, 0, W / 2, foot + 190 * u, 480 * u);
+      d.addColorStop(0, "rgba(8,11,30,.86)"); d.addColorStop(.5, "rgba(8,11,30,.6)"); d.addColorStop(1, "rgba(8,11,30,0)");
+      b.fillStyle = d; b.fillRect(0, foot - 200 * u, W, H);
+      b.shadowColor = "rgba(0,0,0,.6)"; b.shadowBlur = 40 * u; b.shadowOffsetY = 10 * u; b.fillStyle = "#000"; b.fillRect(bx, by, bw, bh); b.shadowColor = "transparent";
+      await drawPhoto(img, photo, bx, by);
+      const mid = { left: 0, width: 1080, textAlign: "center" };
+      put([...P.year].join(" "), "t bodoni", { ...mid, top: F + 56, fontSize: 60, fontWeight: 500, letterSpacing: ".22em", textIndent: ".22em", color: "#ffd98c" });
+      put(P.wish, "t bodoni", { ...mid, top: F + 132, fontSize: 122, fontStyle: "italic", fontWeight: 500, letterSpacing: "-.02em", color: "#fffaf0" });
+      fit(put(P.caption, "cap song", { left: 200, width: 680, textAlign: "center", top: F + 276, fontSize: 28, color: "#fffaf0" }), 680, 86);
+      put([P.meta, P.brand].filter(Boolean).join(" · "), "t sans", { ...mid, top: B - 58, fontSize: 20, color: "rgba(255,250,240,.6)" });
+    },
+    // an instant picture taped to a wall in a colour of the photo's
+    async polaroid(img) {
+      const c = palette(img, 4).sort((p, q) => q.s * Math.sqrt(q.n) - p.s * Math.sqrt(p.n))[0], wall = `hsl(${c.h},${clamp(c.s * .5, 6, 38)}%,`;
+      b.fillStyle = wall + "72%)"; b.fillRect(0, 0, W, H);
+      const g = b.createRadialGradient(W * .3, H * .15, 0, W * .3, H * .15, H); g.addColorStop(0, "rgba(255,255,255,.3)"); g.addColorStop(1, "rgba(0,0,0,.14)"); b.fillStyle = g; b.fillRect(0, 0, W, H);
+      const rnd = seeded(P.seed); for (let i = 0; i < 26000; i++) { b.fillStyle = rnd() < .5 ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.045)"; b.fillRect(rnd() * W, rnd() * H, 2 * u, 2 * u); }
+      const m = 40 * u, cx = bx - m, cy = by - m, cw = bw + 2 * m, ch = H - 78 * u - cy;
+      const card = document.createElement("div");
+      card.style.cssText = `left:${cx}px;top:${cy}px;width:${cw}px;height:${ch}px;background:linear-gradient(170deg,#fffefb,#f6f3ec);border-radius:${5 * u}px;transform:rotate(-1.3deg);box-shadow:0 ${2 * u}px ${3 * u}px rgba(0,0,0,.18),0 ${26 * u}px ${60 * u}px rgba(0,0,0,.34)`;
+      root.appendChild(card);
+      photo.style.position = "absolute"; card.appendChild(photo);
+      await drawPhoto(img, photo, m, m);
+      photo.style.boxShadow = `inset 0 0 ${8 * u}px rgba(0,0,0,.3)`;
+      const top = (m * 2 - m + bh) / u, wide = cw / u;
+      const t1 = put(`${P.wish} ${P.year}`, "t pen", { left: 0, width: wide, textAlign: "center", top: top + 34, fontSize: 104, color: "#23304e" }, card);
+      t1.style.position = "absolute";
+      for (let s = 104; s > 40; s -= 2) { const r = document.createRange(); r.selectNodeContents(t1); t1.style.fontSize = s * u + "px"; if (r.getBoundingClientRect().width < (wide - 90) * u) break; }
+      const t2 = put(P.caption, "cap pen", { left: 50, width: wide - 100, textAlign: "center", top: top + 146, fontSize: zh ? 44 : 46, color: "#23304e" }, card);
+      t2.style.position = "absolute"; t2.style.lineHeight = "1.2"; fit(t2, wide - 100, 104);
+      const t3 = put([P.meta, P.brand].filter(Boolean).join(" · "), "t sans", { right: 40, bottom: 26, fontSize: 18, color: "#8b8880" }, card); if (t3) t3.style.position = "absolute";
+      const tape = document.createElement("div");
+      tape.style.cssText = `left:${W / 2 - 105 * u}px;top:${cy - 30 * u}px;width:${210 * u}px;height:${58 * u}px;transform:rotate(2.2deg);background:${wall}88%);opacity:.86;box-shadow:0 ${2 * u}px ${5 * u}px rgba(0,0,0,.16);clip-path:polygon(0 0,2% 12%,0 25%,2% 38%,0 50%,2% 62%,0 75%,2% 88%,0 100%,100% 100%,98% 88%,100% 75%,98% 62%,100% 50%,98% 38%,100% 25%,98% 12%,100% 0)`;
+      root.appendChild(tape);
+    }
+  };
+
+  async function build() {
+    const img = new Image(); img.src = P.photo; await img.decode();
+    const zhText = P.caption + "新年快乐" + P.meta + P.brand;
+    await Promise.all([['400 100px "Bodoni Moda"', P.year], ['italic 500 100px "Bodoni Moda"', P.wish], ['500 40px "Noto Serif SC"', zhText], ['400 24px "Noto Sans SC"', zhText],
+      ['800 100px "Unbounded"', P.year], ['400 100px "Ma Shan Zheng"', "新年快乐"], ['600 60px "Caveat"', P.wish + P.year + P.caption], ['400 60px "Long Cang"', P.caption]].map(([f, t]) => document.fonts.load(f, t)));
+    await document.fonts.ready;
+    await (styles[P.template] || styles.blank)(img);
+  }
+  const ready = build();
+  window.addEventListener("hf-seek", e => e.detail.waitUntil(ready));
+})();
+</script>
+</body>
+</html>

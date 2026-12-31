@@ -13,6 +13,7 @@
 #include "core/analyze.hpp"
 #include "core/journey.hpp"
 #include "core/poster.hpp"
+#include "core/wishes.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
@@ -472,24 +473,30 @@ int serve(Library& lib, const ServeOptions& opt) {
         serve_file(res, path, mime, false);
     });
 
-    // A photo as a New Year's poster. POST /api/poster {id, caption, lang, place}: made now (some seconds; one at a time),
-    // {image, people, ...}; GET /poster/<id>.jpg
+    // A photo as a New Year's poster. POST /api/poster {id, template, caption, lang, place}: made now (some seconds; one at a time),
+    // {image, people, ...}; GET /poster/<id>-<template>.jpg
+    // GET /api/poster/words?id=&lang=&place=1: {scenes, lines[]}, lines of verse that suit the photo, best first
+    svr.Get("/api/poster/words", [&](const httplib::Request& req, httplib::Response& res) {
+        try { send_json(res, photo_wishes(lib, std::atoll(req.get_param_value("id").c_str()), req.get_param_value("lang"), req.get_param_value("place") == "1")); }
+        catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
     std::mutex poster_mu;
     svr.Post("/api/poster", [&](const httplib::Request& req, httplib::Response& res) {
         try {
             const Value b = Value::parse(req.body);
             PosterOptions o;
             o.lang = b["lang"].str() == "en" ? "en" : "zh";
+            o.tmpl = b["template"].str("night");
             o.caption = b["caption"].str().substr(0, 600);
             o.place = b["place"].boolean(true);
             const int64_t id = b["id"].integer();
             std::lock_guard<std::mutex> l(poster_mu);
             Value v = make_poster(lib, id, o, tools);
-            v.set("image", "/poster/" + std::to_string(id) + ".jpg");
+            v.set("image", "/poster/" + std::to_string(id) + "-" + o.tmpl + ".jpg");
             send_json(res, v);
         } catch (const std::exception& e) { lib.log("web", "/api/poster", e.what()); send_json(res, Value::object({{"error", e.what()}}), 400); }
     });
-    svr.Get(R"(/poster/(\d+)\.jpg)", [&](const httplib::Request& req, httplib::Response& res) {
+    svr.Get(R"(/poster/(\d+-[a-z]+)\.jpg)", [&](const httplib::Request& req, httplib::Response& res) {
         const std::string id = req.matches[1].str();
         if (req.get_param_value("download") == "1") res.set_header("Content-Disposition", "attachment; filename=\"happy-new-year-" + id + ".jpg\"");
         serve_file(res, lib.data() + platform::native("/posters/poster-") + id + ".jpg", "image/jpeg", false);

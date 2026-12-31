@@ -368,7 +368,7 @@ int cmd_journey(int argc, char** argv) {
 
 // one photo as a New Year's poster; --prepare: what is needed to write its caption
 int cmd_poster(int argc, char** argv) {
-    Args a = parse(argc, argv, {"caption", "lang", "year", "o"}, {"prepare", "no-place", "no-brand"});
+    Args a = parse(argc, argv, {"template", "caption", "lang", "year", "o"}, {"prepare", "no-place", "no-brand"});
     const auto ids = ids_from(a.pos, 0);
     if (ids.size() != 1) throw Usage("one photo's id is needed");
     Library lib = open_library(a);
@@ -378,6 +378,13 @@ int cmd_poster(int argc, char** argv) {
         return 0;
     }
     PosterOptions o;
+    if (a.has("template")) {
+        o.tmpl = a.get("template");
+        std::string all;
+        bool known = false;
+        for (auto& t : kPosterTemplates) { known = known || o.tmpl == t.id; all += (all.empty() ? "" : ", ") + std::string(t.id); }
+        if (!known) throw Usage("--template: " + all);
+    }
     o.lang = a.get("lang", "zh");
     if (o.lang != "zh" && o.lang != "en") throw Usage("--lang zh or en");
     o.caption = a.get("caption");
@@ -723,10 +730,11 @@ const Command kCommands[] = {
     {"people", "persons: the faces sorted by who they are (name, merge, hide them)",
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
-    {"poster", "one photo as a Happy New Year poster to share (4:5, JPEG without metadata; KairoFrame draws it)",
-     "kairophoto poster <id> [--caption TEXT] [--lang zh|en] [--year 2027] [--no-place] [--no-brand] [--o FILE.jpg] [--json]\n"
+    {"poster", "one photo as a Happy New Year poster to share (JPEG without metadata; KairoFrame draws it)",
+     "kairophoto poster <id> [--template night|red|palette|polaroid|blank|window] [--caption TEXT] [--lang zh|en] [--year 2027] [--no-place] [--no-brand] [--o FILE.jpg] [--json]\n"
      "kairophoto poster <id> --prepare [--json]\n"
-     "  --caption: the line under \"Happy New Year\" (without it: a wish); --no-place: without the town and the month\n"
+     "  --template: a frame with the photo whole and the words below it (night by default); window: the year across the photo's edge\n"
+     "  --caption: the line under \"Happy New Year\" (without it: one that suits what the photo shows); --no-place: without the town and the month\n"
      "  --prepare: makes no poster; a reduced copy of the photo without metadata, and its time and place, to write a caption from"},
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"

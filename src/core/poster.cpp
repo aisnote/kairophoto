@@ -1,14 +1,17 @@
 // poster.cpp — see poster.hpp.
 #include "core/poster.hpp"
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <stdexcept>
 #include "core/image.hpp"
 #include "core/journey.hpp"
+#include "core/wishes.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
 extern const char* kPosterNewyearHtml;
+extern const char* kPosterFramesHtml;
 using json::Value;
 
 namespace {
@@ -48,7 +51,8 @@ void write(const std::string& path, const std::string& text) {
 
 Value prepare_poster(Library& lib, int64_t id, const Tools& tools) {
     const Value f = photo_of(lib, id);
-    Value v = Value::object({{"id", id}, {"image", preview_of(lib, f, tools)}, {"taken", f["taken"].str()}, {"people", has_people(f)}});
+    Value v = Value::object({{"id", id}, {"image", preview_of(lib, f, tools)}, {"taken", f["taken"].str()}, {"people", has_people(f)},
+                             {"lines", photo_wishes(lib, id, "zh", true)["lines"]}, {"lines_en", photo_wishes(lib, id, "en", true)["lines"]}});
     for (const char* k : {"place", "place_en", "labels", "event"}) if (f.has(k)) v.set(k, f[k]);
     return v;
 }
@@ -58,7 +62,10 @@ Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools&
     const std::string kf = find_kairoframe();
     if (kf.empty()) throw std::runtime_error(o.lang == "en" ? "KairoFrame is not installed on this computer: it draws the poster (https://github.com/aisnote/kairoframe)"
                                                             : "这台电脑还没有安装 KairoFrame（用它生成海报）：https://github.com/aisnote/kairoframe");
-    const std::string name = "poster-" + std::to_string(id), posters = lib.data() + platform::native("/posters/"), dir = posters + name;
+    bool known = false;
+    for (auto& t : kPosterTemplates) known = known || o.tmpl == t.id;
+    if (!known) throw std::runtime_error("no template \"" + o.tmpl + "\"");
+    const std::string name = "poster-" + std::to_string(id) + "-" + o.tmpl, posters = lib.data() + platform::native("/posters/"), dir = posters + name;
     const std::string assets = dir + platform::native("/assets/");
     if (!platform::make_dirs(dir + platform::native("/assets"))) throw std::runtime_error("cannot make the folder " + dir);
     if (out.empty()) out = posters + name + ".jpg";
@@ -70,12 +77,15 @@ Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools&
         photo = encode_webp(resize_fit(d.img, 3200), 95.f);
     if (photo.empty() && !platform::read_file(preview_of(lib, f, tools), photo, err)) throw std::runtime_error("the photo cannot be read: " + err);
     write(assets + "photo.webp", photo);
+    int pw = d.img.w, ph = d.img.h;
+    if (pw <= 0 || ph <= 0) { pw = int(f["width"].integer()); ph = int(f["height"].integer()); }
+    if (pw <= 0 || ph <= 0) throw std::runtime_error("the photo's size is not known");
 
     std::tm now{};
     platform::local_tm(std::time(nullptr), now);
     const int year = o.year ? o.year : now.tm_year + 1900 + (now.tm_mon >= 6 ? 1 : 0);
     const bool en = o.lang == "en";
-    const std::string caption = !o.caption.empty() ? o.caption : en ? "To more places worth stopping for." : "愿新的一年，去更多想去的地方。";
+    const std::string caption = !o.caption.empty() ? o.caption : photo_wishes(lib, id, o.lang, o.place)["lines"].items().at(0).str();
     std::string meta;
     if (o.place) {
         meta = en ? short_place(f["place_en"].str(), ", ") : short_place(f["place"].str(), " · ");
@@ -93,11 +103,29 @@ Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools&
     }
     Value faces;
     if (x1 > x0) { faces = Value::array(); for (double v : {x0, y0, x1, y1}) faces.push(v); }
-    const int W = 2160, H = 2700;
-    const Value data = Value::object({{"width", W}, {"height", H}, {"lang", en ? "en" : "zh"}, {"year", std::to_string(year)}, {"wish", "Happy New Year"},
+    const int W = 2160;
+    int H = 2700;
+    const bool window = o.tmpl == "window";
+    Value box;
+    if (!window) {
+        // the frame round the photo, in units of a page 1080 wide: above it, beside it, and the words' room below. The photo
+        // is shown whole: the page grows with it from square to 3:4, then the photo gets narrower
+        double top = 64, side = 64, foot = 440;                             // night
+        if (o.tmpl == "blank") { top = 60; side = 60; foot = 250; }
+        else if (o.tmpl == "palette") { top = 56; side = 56; foot = 488; }
+        else if (o.tmpl == "red") { top = 70; side = 70; foot = 384; }
+        else if (o.tmpl == "polaroid") { top = 104; side = 96; foot = 380; }
+        double w = 1080 - 2 * side, h = w * ph / pw, page = top + h + foot;
+        if (page > 1440) { page = 1440; h = page - top - foot; w = h * pw / ph; }
+        if (page < 1080) { top += (1080 - page) * 0.4; page = 1080; }
+        H = int(std::lround(page)) * 2;
+        box = Value::array();
+        for (double v : {(1080 - w) / 2, top, w, h}) box.push(int64_t(std::lround(v * 2)));
+    }
+    const Value data = Value::object({{"width", W}, {"height", H}, {"template", o.tmpl}, {"box", box}, {"lang", en ? "en" : "zh"}, {"year", std::to_string(year)}, {"wish", "Happy New Year"},
                                       {"caption", caption}, {"meta", meta}, {"brand", o.brand ? "KairoPhoto" : ""}, {"photo", "assets/photo.webp"},
                                       {"faces", faces}, {"seed", id % 100000 + 7}});
-    std::string html = kPosterNewyearHtml;
+    std::string html = window ? kPosterNewyearHtml : kPosterFramesHtml;
     replace_all(html, "{{W}}", std::to_string(W));
     replace_all(html, "{{H}}", std::to_string(H));
     replace_all(html, "{{LANG}}", en ? "en" : "zh-CN");
@@ -117,7 +145,7 @@ Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools&
     if (jpeg.empty()) throw std::runtime_error("the poster could not be written as a JPEG");
     write(out, jpeg);
     platform::remove_file(png);
-    return Value::object({{"id", id}, {"image", out}, {"caption", caption}, {"year", year}, {"place_shown", meta}, {"people", has_people(f)}});
+    return Value::object({{"id", id}, {"image", out}, {"template", o.tmpl}, {"caption", caption}, {"year", year}, {"place_shown", meta}, {"people", has_people(f)}});
 }
 
 }  // namespace kp
