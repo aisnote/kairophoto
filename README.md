@@ -32,6 +32,7 @@ kairophoto query --person 12                  # 某个人的照片
 kairophoto events                             # 事件：同一时间段、同一地点拍的照片（至少 3 张）
 kairophoto query --event 123 --sort oldest    # 一个事件里的照片，按先后
 kairophoto places                             # 拍摄地点；query --place 普莱森顿 / --country US
+kairophoto poster 12345                       # 新年海报：把一张照片做成 Happy New Year 小海报（--caption 祝福语；--no-place；--lang en；需要 KairoFrame）
 kairophoto journey --video 旅程.mp4            # 旅程视频：过去 5 年去过的地方做成地图动画（--years 10；--lang en；--size 1080x1080）
 ```
 

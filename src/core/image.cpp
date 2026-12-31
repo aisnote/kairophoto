@@ -96,6 +96,20 @@ Image orient(const Image& src, int o) {
     return d;
 }
 
+std::string encode_jpeg(const Image& img, int quality) {
+    if (img.empty()) return "";
+    tjhandle tj = tjInitCompress();
+    if (!tj) return "";
+    unsigned char* buf = nullptr;
+    unsigned long size = 0;
+    std::string out;
+    if (tjCompress2(tj, img.rgb.data(), img.w, 0, img.h, TJPF_RGB, &buf, &size, TJSAMP_420, quality, TJFLAG_ACCURATEDCT) == 0)
+        out.assign(reinterpret_cast<const char*>(buf), size);
+    tjFree(buf);
+    tjDestroy(tj);
+    return out;
+}
+
 std::string encode_webp(const Image& img, float quality) {
     uint8_t* out = nullptr;
     const size_t n = WebPEncodeRGB(img.rgb.data(), img.w, img.h, img.w * 3, quality, &out);

@@ -612,7 +612,7 @@ bool render_journey(const std::string& dir, const std::string& out, const std::s
 #endif
         if (!platform::exists(ff)) ff = find_tools().ffmpeg;
         if (!ff.empty())
-            platform::run({ff, "-hide_banner", "-loglevel", "error", "-y", "-i", poster, "-vf", "scale=540:-2", "-q:v", "4",
+            platform::run({ff, "-hide_banner", "-loglevel", "error", "-y", "-i", poster, "-vf", "scale=540:-2", "-pix_fmt", "yuvj420p", "-q:v", "4",
                            poster.substr(0, poster.find_last_of('.')) + ".jpg"}, got, 60 * 1000, err);
     }
     return true;

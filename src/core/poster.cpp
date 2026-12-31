@@ -1,0 +1,123 @@
+// poster.cpp — see poster.hpp.
+#include "core/poster.hpp"
+#include <algorithm>
+#include <ctime>
+#include <stdexcept>
+#include "core/image.hpp"
+#include "core/journey.hpp"
+#include "platform/platform.hpp"
+
+namespace kp {
+extern const char* kPosterNewyearHtml;
+using json::Value;
+
+namespace {
+Value photo_of(Library& lib, int64_t id) {
+    const Value f = lib.file(id);
+    if (f.is_null()) throw std::runtime_error("no file " + std::to_string(id));
+    if (f["status"].str() != "ok") throw std::runtime_error("file " + std::to_string(id) + " is " + f["status"].str());
+    if (f["thumb"].str().empty()) throw std::runtime_error("file " + std::to_string(id) + " has no picture");
+    return f;
+}
+// the large picture (1600 px, made from the pixels: no metadata), made now when it was never opened
+std::string preview_of(Library& lib, const Value& f, const Tools& tools) {
+    const std::string p = lib.preview_path(f["thumb"].str());
+    std::string err;
+    if (!platform::exists(p) && !make_preview(f["path"].str(), f["ext"].str(), f["kind"].str(), p, tools, err))
+        throw std::runtime_error("the photo cannot be read: " + err);
+    return p;
+}
+bool has_people(const Value& f) {
+    if (f["faces"].integer() > 0 || f["face_list"].size()) return true;
+    for (auto& x : f["flags"].items()) if (x.str() == "people" || x.str() == "selfie") return true;
+    return false;
+}
+// "上川町 · 日本", "Newport, United States": the town and the country (the state left out: short)
+std::string short_place(const std::string& s, const std::string& sep) {
+    const size_t a = s.find(sep), b = s.rfind(sep);
+    return a == std::string::npos ? s : s.substr(0, a) + sep + s.substr(b + sep.size());
+}
+void replace_all(std::string& s, const std::string& from, const std::string& to) {
+    for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size()) s.replace(p, from.size(), to);
+}
+void write(const std::string& path, const std::string& text) {
+    std::string err;
+    if (!platform::write_file_atomic(path, text.data(), text.size(), err)) throw std::runtime_error("cannot write " + path + ": " + err);
+}
+}  // namespace
+
+Value prepare_poster(Library& lib, int64_t id, const Tools& tools) {
+    const Value f = photo_of(lib, id);
+    Value v = Value::object({{"id", id}, {"image", preview_of(lib, f, tools)}, {"taken", f["taken"].str()}, {"people", has_people(f)}});
+    for (const char* k : {"place", "place_en", "labels", "event"}) if (f.has(k)) v.set(k, f[k]);
+    return v;
+}
+
+Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools& tools, std::string out) {
+    const Value f = photo_of(lib, id);
+    const std::string kf = find_kairoframe();
+    if (kf.empty()) throw std::runtime_error(o.lang == "en" ? "KairoFrame is not installed on this computer: it draws the poster (https://github.com/aisnote/kairoframe)"
+                                                            : "这台电脑还没有安装 KairoFrame（用它生成海报）：https://github.com/aisnote/kairoframe");
+    const std::string name = "poster-" + std::to_string(id), posters = lib.data() + platform::native("/posters/"), dir = posters + name;
+    const std::string assets = dir + platform::native("/assets/");
+    if (!platform::make_dirs(dir + platform::native("/assets"))) throw std::runtime_error("cannot make the folder " + dir);
+    if (out.empty()) out = posters + name + ".jpg";
+
+    // the photo at the poster's size from the original; what only ffmpeg reads (a video, a TIFF): its large picture
+    std::string bytes, err, photo;
+    Decoded d;
+    if (f["kind"].str() == "photo" && platform::read_file(f["path"].str(), bytes, err) && decode_small(f["ext"].str(), bytes, 3200, d, err))
+        photo = encode_webp(resize_fit(d.img, 3200), 95.f);
+    if (photo.empty() && !platform::read_file(preview_of(lib, f, tools), photo, err)) throw std::runtime_error("the photo cannot be read: " + err);
+    write(assets + "photo.webp", photo);
+
+    std::tm now{};
+    platform::local_tm(std::time(nullptr), now);
+    const int year = o.year ? o.year : now.tm_year + 1900 + (now.tm_mon >= 6 ? 1 : 0);
+    const bool en = o.lang == "en";
+    const std::string caption = !o.caption.empty() ? o.caption : en ? "To more places worth stopping for." : "愿新的一年，去更多想去的地方。";
+    std::string meta;
+    if (o.place) {
+        meta = en ? short_place(f["place_en"].str(), ", ") : short_place(f["place"].str(), " · ");
+        bool dated = f["taken"].str().size() >= 7;
+        for (auto& x : f["flags"].items()) if (x.str() == "no_date") dated = false;
+        if (dated) meta += (meta.empty() ? "" : " · ") + f["taken"].str().substr(0, 4) + "." + f["taken"].str().substr(5, 2);
+    }
+    // the faces, in parts of the photo: the figures are kept off them
+    double x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+    for (auto& x : f["face_list"].items()) {
+        const auto& b = x["box"].items();
+        if (b.size() < 4) continue;
+        x0 = std::min(x0, b[0].num()); y0 = std::min(y0, b[1].num());
+        x1 = std::max(x1, b[0].num() + b[2].num()); y1 = std::max(y1, b[1].num() + b[3].num());
+    }
+    Value faces;
+    if (x1 > x0) { faces = Value::array(); for (double v : {x0, y0, x1, y1}) faces.push(v); }
+    const int W = 2160, H = 2700;
+    const Value data = Value::object({{"width", W}, {"height", H}, {"lang", en ? "en" : "zh"}, {"year", std::to_string(year)}, {"wish", "Happy New Year"},
+                                      {"caption", caption}, {"meta", meta}, {"brand", o.brand ? "KairoPhoto" : ""}, {"photo", "assets/photo.webp"},
+                                      {"faces", faces}, {"seed", id % 100000 + 7}});
+    std::string html = kPosterNewyearHtml;
+    replace_all(html, "{{W}}", std::to_string(W));
+    replace_all(html, "{{H}}", std::to_string(H));
+    replace_all(html, "{{LANG}}", en ? "en" : "zh-CN");
+    write(assets + "data.js", "window.KP_POSTER = " + data.dump() + ";\n");
+    write(dir + platform::native("/index.html"), html);
+
+    std::string got;
+    const std::string png = dir + platform::native("/poster.png");
+    platform::remove_file(png);
+    if (!platform::run({kf, "frame", dir, "--at", "0.5", "-o", png, "--json"}, got, 3 * 60 * 1000, err) || !platform::exists(png)) {
+        try { const Value v = Value::parse(got); if (v["error"].has("message")) err += ": " + v["error"]["message"].str(); } catch (...) {}
+        throw std::runtime_error("KairoFrame could not draw the poster: " + err);
+    }
+    Image drawn;
+    if (!platform::read_file(png, bytes, err) || !decode_png(bytes, drawn, err)) throw std::runtime_error("the drawn poster cannot be read: " + err);
+    const std::string jpeg = encode_jpeg(drawn, 95);
+    if (jpeg.empty()) throw std::runtime_error("the poster could not be written as a JPEG");
+    write(out, jpeg);
+    platform::remove_file(png);
+    return Value::object({{"id", id}, {"image", out}, {"caption", caption}, {"year", year}, {"place_shown", meta}, {"people", has_people(f)}});
+}
+
+}  // namespace kp

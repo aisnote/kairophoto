@@ -34,6 +34,7 @@ kairophoto query --person 12                  # one person's photos
 kairophoto events                             # events: photos taken in the same period at the same place (3 or more)
 kairophoto query --event 123 --sort oldest    # the photos of one event, in order
 kairophoto places                             # where photos were taken; query --place Pleasanton / --country US
+kairophoto poster 12345                       # one photo as a Happy New Year poster (--caption TEXT; --no-place; --lang en; needs KairoFrame)
 kairophoto journey --video journey.mp4        # the journey film: the last 5 years of trips as an animated map (--years 10; --lang en; --size 1080x1080)
 ```
 

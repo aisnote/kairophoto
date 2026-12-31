@@ -13,6 +13,7 @@
 #include "core/analyze.hpp"
 #include "core/journey.hpp"
 #include "core/library.hpp"
+#include "core/poster.hpp"
 #include "core/places.hpp"
 #include "core/scan.hpp"
 #include "platform/platform.hpp"
@@ -365,6 +366,36 @@ int cmd_journey(int argc, char** argv) {
     return 0;
 }
 
+// one photo as a New Year's poster; --prepare: what is needed to write its caption
+int cmd_poster(int argc, char** argv) {
+    Args a = parse(argc, argv, {"caption", "lang", "year", "o"}, {"prepare", "no-place", "no-brand"});
+    const auto ids = ids_from(a.pos, 0);
+    if (ids.size() != 1) throw Usage("one photo's id is needed");
+    Library lib = open_library(a);
+    if (a.has("prepare")) {
+        const Value v = prepare_poster(lib, ids[0], find_tools());
+        emit(v, v["image"].str() + "\n" + v["taken"].str() + "  " + v["place"].str() + "\n");
+        return 0;
+    }
+    PosterOptions o;
+    o.lang = a.get("lang", "zh");
+    if (o.lang != "zh" && o.lang != "en") throw Usage("--lang zh or en");
+    o.caption = a.get("caption");
+    o.year = int(a.num("year", 0));
+    if (o.year && (o.year < 1000 || o.year > 9999)) throw Usage("--year: four figures, like 2027");
+    o.place = !a.has("no-place");
+    o.brand = !a.has("no-brand");
+    std::string out = a.get("o");
+    if (!out.empty()) {
+        out = platform::absolute(out);
+        const std::string e = out.substr(out.size() < 4 ? 0 : out.size() - 4);
+        if (e != ".jpg" && e != ".JPG") throw Usage("--o: a .jpg file");
+    }
+    const Value v = make_poster(lib, ids[0], o, find_tools(), out);
+    emit(v, "the poster: " + v["image"].str() + "\n");
+    return 0;
+}
+
 int cmd_places(int argc, char** argv) {
     Args a = parse(argc, argv, {"limit"}, {});
     Library lib = open_library(a);
@@ -692,6 +723,11 @@ const Command kCommands[] = {
     {"people", "persons: the faces sorted by who they are (name, merge, hide them)",
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
+    {"poster", "one photo as a Happy New Year poster to share (4:5, JPEG without metadata; KairoFrame draws it)",
+     "kairophoto poster <id> [--caption TEXT] [--lang zh|en] [--year 2027] [--no-place] [--no-brand] [--o FILE.jpg] [--json]\n"
+     "kairophoto poster <id> --prepare [--json]\n"
+     "  --caption: the line under \"Happy New Year\" (without it: a wish); --no-place: without the town and the month\n"
+     "  --prepare: makes no poster; a reduced copy of the photo without metadata, and its time and place, to write a caption from"},
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
@@ -757,6 +793,7 @@ int main(int argc, char** argv) {
         if (n == "events") return cmd_events(argc, argv);
         if (n == "places") return cmd_places(argc, argv);
         if (n == "journey") return cmd_journey(argc, argv);
+        if (n == "poster") return cmd_poster(argc, argv);
         if (n == "people") return cmd_people(argc, argv);
         if (n == "trash") return cmd_trash(argc, argv, true);
         if (n == "restore") return cmd_trash(argc, argv, false);

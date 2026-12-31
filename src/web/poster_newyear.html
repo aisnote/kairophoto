@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<title>KairoPhoto poster: Happy New Year</title>
+<!-- One photo as a New Year's poster, one frame drawn by KairoFrame. kairophoto writes this page with assets/data.js.
+     The year stands across the photo's lower edge: over the photo its figures are paper, below the edge they are
+     windows in which the same photo goes on. Paper, ink and the fireworks' colour come from the photo. -->
+<script src="assets/data.js"></script>
+<style>
+  html, body { margin: 0; }
+  #root { position: relative; overflow: hidden; }
+  #root > * { position: absolute; }
+  #photo, #year { left: 0; top: 0; }
+  #face { left: 0; top: 0; opacity: 0; font-family: "Anton", sans-serif; }   /* names the figures' typeface, for it to be fetched */
+  #wish { white-space: nowrap; line-height: .92; font-family: "Bodoni Moda", "Noto Serif SC", serif; font-style: italic; font-weight: 500; letter-spacing: -.02em; word-spacing: .08em; }
+  #cap { line-height: 1.5; font-family: "Noto Serif SC", serif; font-weight: 500; text-wrap: balance; }
+  #meta { white-space: nowrap; font-family: "Noto Sans SC", sans-serif; font-weight: 400; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-width="{{W}}" data-height="{{H}}" data-duration="1" data-no-timeline>
+  <canvas id="photo"></canvas>
+  <canvas id="sparks"></canvas>
+  <div id="paper"></div>
+  <canvas id="year"></canvas>
+  <div id="face">0123456789</div>
+  <div id="wish"></div>
+  <div id="cap"></div>
+  <div id="meta"></div>
+</div>
+<script>
+(function () {
+  "use strict";
+  const P = window.KP_POSTER, W = P.width, H = P.height, u = W / 1080, $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const hsl = (h, s, l, a) => `hsla(${h},${s}%,${l}%,${a === undefined ? 1 : a})`;
+  function toHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const x = Math.max(r, g, b), n = Math.min(r, g, b), d = x - n, l = (x + n) / 2;
+    if (!d) return [0, 0, l];
+    const h = x === r ? ((g - b) / d + 6) % 6 : x === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h * 60, d / (1 - Math.abs(2 * l - 1)), l];
+  }
+  function seeded(s) { return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+  async function build() {
+    const img = new Image();
+    img.src = P.photo;
+    await img.decode();
+    await Promise.all(['400 100px "Anton"', 'italic 500 100px "Bodoni Moda"'].map(f => document.fonts.load(f, "2027 Happy New Year")).concat(
+      document.fonts.load('500 40px "Noto Serif SC"', P.caption + P.wish), document.fonts.load('400 24px "Noto Sans SC"', P.meta + P.brand)));
+    await document.fonts.ready;
+
+    // ------------------------------------------------ the year, as wide as the page allows
+    const pad = 56 * u, c = document.createElement("canvas").getContext("2d");
+    c.font = '400 1000px "Anton"';
+    const m = c.measureText(P.year), wide = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, tall = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+    const size = (W - 2 * pad) / wide * 1000, figH = tall * size / 1000;
+    const foot = 292 * u, bottom = H - foot, top = bottom - figH;     // the figures' top and foot
+    const edge = Math.round(top + figH * .56);                        // the photo's lower edge, through the figures
+
+    // ------------------------------------------------ the photo: covers the page down to the figures' foot
+    // Faces are kept between the page's top and the figures, the photo moved, and if need be enlarged a little, for it.
+    const F = P.faces, cover = Math.max(W / img.naturalWidth, bottom / img.naturalHeight);
+    let iw, ih, ox, oy;
+    for (let z = 1; z <= 1.4; z += .04) {
+      iw = img.naturalWidth * cover * z; ih = img.naturalHeight * cover * z;
+      ox = (W - iw) * .5; oy = (bottom - ih) * .4;
+      if (!F) break;
+      ox = clamp(W / 2 - (F[0] + F[2]) / 2 * iw, W - iw, 0);
+      const chin = top - 24 * u - F[3] * ih, crown = 60 * u - F[1] * ih;      // the photo's top at most, and at least
+      if (chin < crown) {                       // a face too large for the room: as small as can be, its top kept, the chin may go
+        if (z > 1) continue;
+        oy = clamp(crown, bottom - ih, 0);
+        break;
+      }
+      oy = clamp(clamp(oy, crown, chin), bottom - ih, 0);
+      if (oy + F[3] * ih <= top + 4 * u) break;
+    }
+
+    // The photo at its exact size on the page, resampled once, well: the browser's own scaling of a background is softer.
+    const full = document.createElement("canvas");
+    full.width = W; full.height = Math.ceil(bottom + 4 * u);
+    const fc = full.getContext("2d"), bmp = await createImageBitmap(img, { resizeWidth: Math.round(iw), resizeHeight: Math.round(ih), resizeQuality: "high" });
+    fc.drawImage(bmp, Math.round(ox), Math.round(oy));
+    if (iw < img.naturalWidth * .98) {                      // made smaller: the crispness that takes away given back (a light unsharp mask)
+      const D = fc.getImageData(0, 0, W, full.height), A = D.data, B = new Uint8ClampedArray(A), row = W * 4;
+      for (let y = 1; y < full.height - 1; y++) for (let i = y * row + 4, e = (y + 1) * row - 4; i < e; i++) if ((i & 3) !== 3)
+        A[i] = B[i] + .14 * (4 * B[i] - B[i - 4] - B[i + 4] - B[i - row] - B[i + row]);
+      fc.putImageData(D, 0, 0);
+    }
+
+    // a small copy as it lies on the page, to read its colours and its quiet places from
+    const gw = 270, gh = Math.round(gw * bottom / W), g = document.createElement("canvas");
+    g.width = gw; g.height = gh;
+    const gc = g.getContext("2d", { willReadFrequently: true }), q = gw / W;
+    gc.drawImage(img, ox * q, oy * q, iw * q, ih * q);
+    const px = gc.getImageData(0, 0, gw, gh).data, lum = new Float32Array(gw * gh);
+    const hist = new Float32Array(36);
+    let band = 0, bandN = 0;
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+      const i = (y * gw + x) * 4, r = px[i], gg = px[i + 1], b = px[i + 2], l = (.2126 * r + .7152 * gg + .0722 * b) / 255;
+      lum[y * gw + x] = l;
+      if (y / q > top) { if (l > .5) band++; bandN++; }
+      const [h, s, L] = toHsl(r, gg, b);
+      hist[Math.floor(h / 10) % 36] += s * (1 - Math.abs(2 * L - 1));
+    }
+    band /= bandN;
+    let hue = 0;
+    for (let i = 1; i < 36; i++) if (hist[i] > hist[hue]) hue = i;
+    const colourful = hist[hue] / (gw * gh);
+    hue = hue * 10 + 5;
+
+    // paper and ink: light paper, unless the photo is light behind the figures: then a deep tone of the photo's own hue
+    const dark = band > .6;           // the share of light places behind the figures
+    const paper = dark ? hsl(hue, colourful <= .004 ? 12 : hue > 25 && hue < 110 ? 14 : 42, 10.5) : hsl(40, 38, 95.5), ink = dark ? hsl(40, 40, 94) : hsl(hue, 35, 13);
+    const title = dark ? hsl(40, 60, 90) : colourful > .02 ? hsl(hue, 72, hue > 40 && hue < 200 ? 19 : 27) : ink;
+    const soft = dark ? hsl(40, 25, 94, .62) : hsl(hue, 22, 13, .62);
+
+    $("root").style.background = paper;
+    const ph = $("photo");
+    ph.width = W; ph.height = edge;
+    ph.getContext("2d").drawImage(full, 0, 0);
+    $("paper").style.cssText = `left:0;top:${edge}px;width:${W}px;height:${H - edge}px;background:${paper}`;
+
+    // the figures: paper above the edge, below it the photo going on (drawn through them)
+    const fig = $("year");
+    fig.width = W; fig.height = Math.ceil(bottom + 4 * u);
+    const y1 = fig.getContext("2d"), draw = t => { t.font = `400 ${size}px "Anton"`; t.fillText(P.year, pad + m.actualBoundingBoxLeft * size / 1000, bottom - m.actualBoundingBoxDescent * size / 1000); };
+    const low2 = document.createElement("canvas");
+    low2.width = W; low2.height = fig.height;
+    const y2 = low2.getContext("2d");
+    draw(y2); y2.globalCompositeOperation = "source-in"; y2.drawImage(full, 0, 0);
+    y1.save(); y1.beginPath(); y1.rect(0, 0, W, edge); y1.clip(); y1.fillStyle = paper; draw(y1); y1.restore();
+    y1.drawImage(low2, 0, edge, W, fig.height - edge, 0, edge, W, fig.height - edge);
+
+    // ------------------------------------------------ fireworks, far off in the photo's sky, behind what stands in it.
+    // The sky: what can be reached from the photo's top edge without crossing an outline. No sky, or one too light for
+    // lights to show: no fireworks.
+    const cv = $("sparks"), s = cv.getContext("2d");
+    cv.width = W; cv.height = edge; cv.style.cssText = "left:0;top:0";
+    const rnd = seeded(P.seed), sky = new Uint8Array(gw * gh), queue = [], lim = Math.floor((top - 20 * u) * q);
+    const apart = (i, j) => { let d = 0; for (let n = 0; n < 3; n++) d += Math.abs(px[i * 4 + n] - px[j * 4 + n]); return d; };
+    for (let x = 0; x < gw; x++) { const n = apart(x, x + gw) < 20 && (x === 0 || apart(x, x - 1) < 20); if (n) { sky[x] = 1; queue.push(x); } }
+    while (queue.length) {
+      const i = queue.pop(), x = i % gw, y = (i / gw) | 0;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1]]) {
+        if (nx < 0 || ny < 0 || nx >= gw || ny >= lim) continue;
+        const j = ny * gw + nx;
+        if (!sky[j] && apart(i, j) < 24) { sky[j] = 1; queue.push(j); }
+      }
+    }
+    // near a face there is no sky: hair and blurred backgrounds look like one; a portrait's page stays quiet
+    if (F) {
+      const fw = (F[2] - F[0]) * iw, fh = (F[3] - F[1]) * ih, X0 = F[0] * iw + ox - fw * .55, X1 = F[2] * iw + ox + fw * .55, Y0 = F[1] * ih + oy - fh * .45;
+      const big = fh > top * .5;
+      for (let y = 0; y < lim; y++) for (let x = 0; x < gw; x++) if (big || (x / q > X0 && x / q < X1 && y / q > Y0)) sky[y * gw + x] = 0;
+    }
+    let skyN = 0, skyL = 0;
+    for (let i = 0; i < gw * lim; i++) if (sky[i]) { skyN++; skyL += lum[i]; }
+    const share = skyN / (gw * lim), isSky = (x, y) => x >= 0 && y >= 0 && x < W && y < lim / q && sky[(y * q | 0) * gw + (x * q | 0)];
+    if (share > .16) {
+      // the sky, and only the sky (what stands in it keeps its contrast), a little towards dusk from the top
+      const a = clamp((skyL / skyN - .2) * 1.3, 0, .6), dk = document.createElement("canvas");
+      dk.width = gw; dk.height = gh;
+      const dc = dk.getContext("2d"), di = dc.createImageData(gw, gh), C = document.createElement("canvas").getContext("2d");
+      C.fillStyle = hsl(hue, 55, 9); C.fillRect(0, 0, 1, 1);
+      const [dr, dg, db] = C.getImageData(0, 0, 1, 1).data;
+      // holes in the sky (a bright cloud) belong to it: only what reaches down to the figures stands in front of it
+      const land = new Uint8Array(gw * lim), down = [];
+      for (let x = 0; x < gw; x++) { const i = (lim - 1) * gw + x; if (!sky[i]) { land[i] = 1; down.push(i); } }
+      while (down.length) {
+        const i = down.pop(), x = i % gw;
+        for (const j of [x ? i - 1 : -1, x < gw - 1 ? i + 1 : -1, i - gw, i + gw]) if (j >= 0 && j < gw * lim && !land[j] && !sky[j]) { land[j] = 1; down.push(j); }
+      }
+      // how far down the sky goes in most columns: the dusk is gone there
+      const ends = [];
+      for (let x = 0; x < gw; x++) { let y = 0; while (y < lim && !land[y * gw + x]) y++; if (y > 2) ends.push(y); }
+      ends.sort((m, n) => m - n);
+      const low = Math.max(8, ends[Math.floor(ends.length * .8)] || lim), al = new Float32Array(gw * lim);
+      // two cells over the outline, so that its soft edge leaves no light seam round what stands in the sky
+      const by = (x, y) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < gw && y + dy >= 0 && y + dy < lim && !land[(y + dy) * gw + x + dx]) return true; return false; };
+      for (let i = 0; i < gw * lim; i++) if (!land[i] || by(i % gw, (i / gw) | 0)) al[i] = a * Math.pow(Math.max(0, 1 - ((i / gw) | 0) / low), .7);
+      for (let i = 0; i < gw * lim; i++) {
+        const x = i % gw, y = (i / gw) | 0;
+        let v = 0, m = 0;                                           // a soft edge
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < gw && y + dy >= 0 && y + dy < lim) { v += al[i + dy * gw + dx]; m++; }
+        di.data[i * 4] = dr; di.data[i * 4 + 1] = dg; di.data[i * 4 + 2] = db; di.data[i * 4 + 3] = 255 * v / m;
+      }
+      dc.putImageData(di, 0, 0);
+      s.imageSmoothingQuality = "high"; s.drawImage(dk, 0, 0, gw / q, gh / q);
+      s.globalCompositeOperation = "lighter";
+      const bursts = [];
+      for (const r of [235 * u, 150 * u, 88 * u]) {
+        let best = null;
+        for (let i = 0; i < 500; i++) {
+          const x = r * .5 + rnd() * (W - r), y = r * .72 + rnd() * Math.max(1, top - r * 1.6);
+          if (!isSky(x, y) || bursts.some(b => Math.hypot(b.x - x, b.y - y) < (b.r + r) * .8)) continue;
+          let v = 0;
+          for (let n = 0; n < 24; n++) { const t = n / 24 * 6.283, e = n % 2 ? .9 : .5; if (isSky(x + Math.cos(t) * r * e, Math.max(0, y + Math.sin(t) * r * e))) v++; }
+          v += Math.abs(x / W - .5) * 3;                            // rather to a side than in the middle
+          if (!best || v > best.v) best = { x, y, r, v };
+        }
+        if (best && best.v > 13) bursts.push(best);
+      }
+      // each star of a shell leaves a trail of embers: dense and white-hot at its head, thinner and dimmer behind,
+      // slowing down and sinking as it goes
+      bursts.forEach((b, n) => {
+        const h = [40, 12, 36][n], small = b.r / (235 * u), stars = Math.round(30 + 110 * small);
+        // the glow lies on the sky only: made small, a value a cell, and drawn large (smooth)
+        const gl = document.createElement("canvas"); gl.width = gw; gl.height = gh;
+        const gx2 = gl.getContext("2d"), im = gx2.createImageData(gw, gh);
+        for (let i = 0; i < gw * lim; i++) if (sky[i]) {
+          const e = Math.hypot((i % gw) / q - b.x, ((i / gw) | 0) / q - b.y) / (b.r * 1.35);
+          if (e < 1) { im.data[i * 4] = 255; im.data[i * 4 + 1] = n === 1 ? 90 : 160; im.data[i * 4 + 2] = 60; im.data[i * 4 + 3] = 66 * (1 - e) * (1 - e); }
+        }
+        gx2.putImageData(im, 0, 0);
+        s.imageSmoothingQuality = "high"; s.drawImage(gl, 0, 0, gw / q, gh / q);
+        for (let i = 0; i < stars; i++) {
+          // directions spread over a sphere, seen from the side: many near the rim, some towards us
+          const t = rnd() * 6.283, cz = rnd() * 2 - 1, out = Math.sqrt(1 - cz * cz) * (.86 + .2 * rnd()), sink = b.r * (.2 + .1 * rnd()), N = Math.round((90 * out + 20) * (.35 + .65 * small));
+          for (let j = 0; j <= N; j++) {
+            const f = .16 + .84 * j / N, d2 = b.r * out * (1 - Math.pow(1 - f, 1.7)), x = b.x + Math.cos(t) * d2, y = b.y + Math.sin(t) * d2 + sink * f * f;
+            if (!isSky(x, y)) { if (j > N * .3) break; continue; }
+            const w = Math.pow(f, 2.2), jit = (1 - w) * 1.6 * u;
+            if (rnd() > .35 + .65 * w) continue;
+            s.fillStyle = hsl(h + 6 * w, 100, 58 + 34 * w, .16 + .74 * w);
+            s.beginPath(); s.arc(x + (rnd() - .5) * jit, y + (rnd() - .5) * jit, (.7 + 1.15 * w) * u * (.6 + .4 * small), 0, 7); s.fill();
+            if (j === N) { const z = 9 * u * (.45 + .55 * small), g2 = s.createRadialGradient(x, y, 0, x, y, z); g2.addColorStop(0, hsl(h, 100, 90, .9)); g2.addColorStop(.25, hsl(h, 100, 70, .45)); g2.addColorStop(1, hsl(h, 100, 60, 0)); s.fillStyle = g2; s.fillRect(x - z, y - z, 2 * z, 2 * z); }
+          }
+        }
+      });
+    }
+
+    // ------------------------------------------------ the words, below the figures
+    const zh = P.lang === "zh";
+    const wish = $("wish"), cap = $("cap"), meta = $("meta");
+    wish.textContent = P.wish; wish.style.color = title;
+    wish.style.cssText += `;left:${pad}px;top:${bottom + 44 * u}px;font-size:${112 * u}px`;
+    cap.textContent = P.caption;
+    const capCss = fs => `left:${pad}px;top:${bottom + 182 * u}px;width:${W - 2 * pad - meta.offsetWidth - 44 * u}px;font-size:${fs * u}px;color:${ink}`;
+    meta.innerHTML = "";
+    for (const line of [P.meta, P.brand]) if (line) { const d = document.createElement("div"); d.textContent = line; meta.appendChild(d); }
+    meta.style.cssText = `right:${pad}px;bottom:${50 * u}px;text-align:right;font-size:${23 * u}px;line-height:1.7;color:${soft}`;
+    // the caption beside it, as large as fits in the room below the wish
+    for (let fs = 31; fs >= 17; fs--) { cap.style.cssText = capCss(fs); if (cap.offsetHeight <= H - 34 * u - (bottom + 182 * u)) break; }
+  }
+  const ready = build();
+  window.addEventListener("hf-seek", e => e.detail.waitUntil(ready));
+})();
+</script>
+</body>
+</html>

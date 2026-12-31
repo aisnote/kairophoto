@@ -12,6 +12,7 @@
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
 #include "core/journey.hpp"
+#include "core/poster.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
@@ -469,6 +470,29 @@ int serve(Library& lib, const ServeOptions& opt) {
         std::string path = lib.data() + platform::native("/journey/") + name + "." + ext, mime = ext == "mp4" ? "video/mp4" : ext == "jpg" ? "image/jpeg" : "image/png";
         if (ext == "jpg" && !platform::exists(path)) { path = path.substr(0, path.size() - 3) + "png"; mime = "image/png"; }   // a film from before
         serve_file(res, path, mime, false);
+    });
+
+    // A photo as a New Year's poster. POST /api/poster {id, caption, lang, place}: made now (some seconds; one at a time),
+    // {image, people, ...}; GET /poster/<id>.jpg
+    std::mutex poster_mu;
+    svr.Post("/api/poster", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const Value b = Value::parse(req.body);
+            PosterOptions o;
+            o.lang = b["lang"].str() == "en" ? "en" : "zh";
+            o.caption = b["caption"].str().substr(0, 600);
+            o.place = b["place"].boolean(true);
+            const int64_t id = b["id"].integer();
+            std::lock_guard<std::mutex> l(poster_mu);
+            Value v = make_poster(lib, id, o, tools);
+            v.set("image", "/poster/" + std::to_string(id) + ".jpg");
+            send_json(res, v);
+        } catch (const std::exception& e) { lib.log("web", "/api/poster", e.what()); send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    svr.Get(R"(/poster/(\d+)\.jpg)", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string id = req.matches[1].str();
+        if (req.get_param_value("download") == "1") res.set_header("Content-Disposition", "attachment; filename=\"happy-new-year-" + id + ".jpg\"");
+        serve_file(res, lib.data() + platform::native("/posters/poster-") + id + ".jpg", "image/jpeg", false);
     });
 
     // the tiny pictures still missing, made in the background (some minutes for 100 000 files, once)
