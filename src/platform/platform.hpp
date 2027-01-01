@@ -1,6 +1,7 @@
 // platform.hpp — what kairophoto needs from the operating system. Strings are UTF-8 everywhere; each system implements this
 // in its own folder (src/platform/win for now).
 #pragma once
+#include <atomic>
 #include <ctime>
 #include <cstdint>
 #include <cstdio>
@@ -67,7 +68,8 @@ std::string find_program(const std::string& name);              // next to this 
 
 // Runs a program (no shell), with its standard output collected; false when it cannot start, fails or outlasts timeout_ms
 // (then it is killed). Standard error is discarded.
-bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error);
+// stop: when it turns true the program is ended, with the programs it started (error "stopped"); they end with this one too
+bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error, const std::atomic<bool>* stop = nullptr);
 
 std::vector<std::string> lan_addresses();                        // this machine's IPv4 addresses, loopback left out
 std::string random_token(int bytes);                             // hex, from the system's random source

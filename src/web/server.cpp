@@ -11,6 +11,7 @@
 #include <thread>
 #include "core/ai_pass.hpp"
 #include "core/analyze.hpp"
+#include "core/films.hpp"
 #include "core/journey.hpp"
 #include "core/places.hpp"
 #include "core/lang.hpp"
@@ -182,32 +183,9 @@ struct ScanJob {
     }
 };
 
-// The journey film being made (one at a time): the project written, then KairoFrame renders it (a minute or two).
-struct FilmJob {
-    std::mutex mu;
-    std::thread th;
-    bool running = false;
-    std::string error, name;               // name: journey/<name>.mp4 and .png in the catalogue's folder
-    int64_t started_ms = 0, finished_ms = 0;
-    double seconds = 0;
-    Value journey;
-    Value json_unlocked() const {
-        Value v = Value::object({{"running", running}, {"error", error}, {"started_ms", started_ms}, {"finished_ms", finished_ms},
-                                 {"seconds", seconds}, {"now_ms", platform::now_ms()}});
-        if (!name.empty() && !running && error.empty()) {
-            v.set("video", "/journey/" + name + ".mp4");
-            v.set("poster", "/journey/" + name + ".png");
-            v.set("thumb", "/journey/" + name + ".jpg");          // small, for the page (the PNG when there is none)
-        }
-        if (!journey.is_null()) v.set("journey", journey);
-        return v;
-    }
-};
-
 int serve(Library& lib, const ServeOptions& opt) {
     CleanupJob job;
     ScanJob scanning;
-    FilmJob film;
     std::string token = lib.setting("web_token");
     if (token.empty()) { token = platform::random_token(16); lib.set_setting("web_token", token); }
     const Tools tools = find_tools();
@@ -240,10 +218,17 @@ int serve(Library& lib, const ServeOptions& opt) {
         res.set_header("Cache-Control", "no-store");
         res.set_content(kIndexHtml, "text/html; charset=utf-8");
     });
+    const std::string own_dir = lib.data() + platform::native("/journey/music/");
+    auto own_music = [&]() -> std::string {
+        for (const char* e : {"mp3", "m4a", "aac", "wav", "ogg", "flac", "opus"}) if (platform::exists(own_dir + "own." + e)) return own_dir + "own." + e;
+        return "";
+    };
+    FilmStore films(lib, tools, [&, own_music](const std::string& m) { return m == "own" ? own_music() : journey_music_file(lib, m); });
     const bool ai_on = ai_status(lib).available;
     svr.Get("/api/stats", [&](const httplib::Request&, httplib::Response& res) {
         Value s = lib.stats();
         s.set("ai", Value::object({{"available", ai_on}, {"looked_at", lib.ai_done()}}));
+        s.set("films", films.count());
         send_json(res, s);
     });
     // search by description: the text through CLIP's text encoder, then the nearest pictures
@@ -432,36 +417,23 @@ int serve(Library& lib, const ServeOptions& opt) {
     });
 
     // The journey film. GET /api/journey?months=60|from=2021-03&to=2026-08&min=&max=&show_home=1: the stops.
-    //   POST /api/journey/film {months | from, to ("2021-03"), min, max, show_home, with_people, lang, size, photos}: starts making it (409 while
-    //   one is being made); GET /api/journey/film: how it goes, and when done {video, poster}. GET /journey/<name>.mp4|.png
-    auto journey_options = [](const Value& b) {
-        JourneyOptions o;
-        o.months = int(std::clamp<int64_t>(b.has("months") ? b["months"].integer(60) : b["years"].integer(5) * 12, 1, 600));
-        o.from = b["from"].str();          // "2021-03": whole months, from .. to (empty: up to this month)
-        o.to = b["to"].str();
-        o.min_photos = int(std::clamp<int64_t>(b["min"].integer(10), 1, 100000));
-        o.max_stops = int(std::clamp<int64_t>(b["max"].integer(0), 0, 60));
-        o.hide_home = !b["show_home"].boolean();
-        o.no_people = !b["with_people"].boolean();
-        return o;
-    };
+    //   plan=1: without choosing photos (quick). The films (films.hpp): GET /api/films: {films[], kairoframe}; POST /api/films
+    //   {options}: one more to make; GET /api/films/<id>; POST /api/films/<id> {action, title?}. GET /journey/<id>.mp4|.png|.jpg
     svr.Get("/api/journey", [&](const httplib::Request& req, httplib::Response& res) {
         try {
             Value b = Value::object();
             for (const char* k : {"years", "months", "min", "max"}) if (req.has_param(k)) b.set(k, int64_t(std::atoll(req.get_param_value(k).c_str())));
             for (const char* k : {"from", "to"}) if (req.has_param(k)) b.set(k, req.get_param_value(k));
+            b.set("all", req.get_param_value("all") == "1");
             b.set("show_home", req.get_param_value("show_home") == "1");
             b.set("with_people", req.get_param_value("with_people") == "1");
-            send_json(res, journey(lib, journey_options(b)));
+            JourneyOptions o = journey_options(b);
+            if (req.get_param_value("plan") == "1") o.picks = 0;
+            send_json(res, journey(lib, o));
         } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
     });
     // the music: what comes with kairophoto, and the one the person sent from the page (one at a time, kept as
     // <catalogue>/journey/music/own.<ext>). POST /api/journey/music: the file itself, its name in X-Filename.
-    const std::string own_dir = lib.data() + platform::native("/journey/music/");
-    auto own_music = [&]() -> std::string {
-        for (const char* e : {"mp3", "m4a", "aac", "wav", "ogg", "flac", "opus"}) if (platform::exists(own_dir + "own." + e)) return own_dir + "own." + e;
-        return "";
-    };
     svr.Get("/api/journey/music", [&](const httplib::Request&, httplib::Response& res) {
         const std::string own = own_music();
         std::string name;
@@ -485,74 +457,18 @@ int serve(Library& lib, const ServeOptions& opt) {
             !platform::write_file_atomic(own_dir + "own.txt", name.data(), name.size(), err)) { send_json(res, Value::object({{"error", err}}), 500); return; }
         send_json(res, Value::object({{"ok", true}, {"own", name}}));
     });
-    svr.Get("/api/journey/film", [&](const httplib::Request&, httplib::Response& res) {
-        std::lock_guard<std::mutex> l(film.mu);
-        if (!film.running && film.name.empty()) {
-            // none made since the server started: the newest film in the folder
-            int64_t newest = 0;
-            platform::walk(lib.data() + platform::native("/journey"), {}, [&](const platform::DirEntry& e) {
-                const std::string n = e.path.substr(e.path.find_last_of("\\/") + 1);
-                if (n.size() > 12 && n.compare(0, 8, "journey-") == 0 && n.compare(n.size() - 4, 4, ".mp4") == 0 && e.mtime > newest &&
-                    e.path.substr(0, e.path.find_last_of("\\/")) == lib.data() + platform::native("/journey")) {
-                    newest = e.mtime;
-                    film.name = n.substr(0, n.size() - 4);
-                    film.started_ms = film.finished_ms = e.mtime;
-                }
-            }, [](const std::string&, const std::string&) {});
-        }
-        send_json(res, film.json_unlocked());
+    svr.Get("/api/films", [&](const httplib::Request&, httplib::Response& res) { send_json(res, Value::object({{"films", films.list()}, {"kairoframe", !find_kairoframe().empty()}})); });
+    svr.Post("/api/films", [&](const httplib::Request& req, httplib::Response& res) {
+        try { send_json(res, films.add(Value::parse(req.body))); }
+        catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
     });
-    svr.Post("/api/journey/film", [&](const httplib::Request& req, httplib::Response& res) {
-        try {
-            const Value b = Value::parse(req.body);
-            JourneyFilm f;
-            f.lang = lang_or_zh(b["lang"].str());
-            const std::string size = b["size"].str("1080x1920");
-            if (size != "1080x1920" && size != "1080x1080" && size != "1920x1080") throw std::runtime_error("size: 1080x1920, 1080x1080 or 1920x1080");
-            std::sscanf(size.c_str(), "%dx%d", &f.width, &f.height);
-            f.photos = b["photos"].boolean(true);
-            f.sounds = b["sounds"].boolean(true);
-            f.photo_seconds = std::clamp(b["photo_seconds"].num(3), 1.0, 15.0);
-            const std::string music = b["music"].str();          // "", a music's id, or "own" (uploaded: own_music())
-            if (!music.empty()) {
-                f.music = music == "own" ? own_music() : journey_music_file(lib, music);
-                if (f.music.empty()) throw std::runtime_error(say(f.lang, "这台电脑上没有这首音乐。", "That music is not on this computer.", "このパソコンにその曲はありません。"));
-            }
-            if (find_kairoframe().empty())
-                throw std::runtime_error(say(f.lang, "这台电脑还没有安装 KairoFrame（用它生成视频）：https://github.com/aisnote/kairoframe",
-                                             "KairoFrame is not installed on this computer: it makes the film (https://github.com/aisnote/kairoframe)",
-                                             "このパソコンには KairoFrame がありません（動画の作成に使います）：https://github.com/aisnote/kairoframe"));
-            const JourneyOptions jo = journey_options(b);
-            std::lock_guard<std::mutex> l(film.mu);
-            if (film.running) { send_json(res, Value::object({{"error", "a film is already being made"}}), 409); return; }
-            if (film.th.joinable()) film.th.join();
-            film.running = true; film.error.clear(); film.name.clear(); film.seconds = 0;
-            film.started_ms = platform::now_ms(); film.finished_ms = 0;
-            film.journey = Value();
-            // the stops are worked out here too: with no_people the person detector looks at the photos first (the first
-            // time, up to a minute)
-            film.th = std::thread([&lib, &film, &tools, jo, f] {
-                std::string err, name;
-                double secs = -1;
-                try {
-                    const Value j = journey(lib, jo);
-                    name = "journey-" + j["from"].str() + "-" + j["to"].str() + "-" + std::to_string(f.width) + "x" + std::to_string(f.height);
-                    { std::lock_guard<std::mutex> l2(film.mu); film.journey = j; }
-                    if (!j["stops"].size()) err = say(f.lang, "这段时间里没有找到照片足够多的旅行。", "No trips with enough pictures in this time.", "この期間に、写真が十分にある旅は見つかりませんでした。");
-                    else secs = write_journey_project(lib, j, f, tools, lib.data() + platform::native("/journey/") + name, err);
-                } catch (const std::exception& e) { err = e.what(); }
-                const std::string dir = lib.data() + platform::native("/journey/") + name;
-                if (secs >= 0 && !render_journey(dir, dir + ".mp4", dir + ".png", secs, err)) secs = -1;
-                if (secs < 0) lib.log("journey", dir, err);
-                std::lock_guard<std::mutex> l(film.mu);
-                film.name = name;
-                film.running = false;
-                film.finished_ms = platform::now_ms();
-                film.seconds = std::max(0.0, secs);
-                film.error = secs < 0 ? err : "";
-            });
-            send_json(res, film.json_unlocked());
-        } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    svr.Get(R"(/api/films/(journey-[0-9x-]+))", [&](const httplib::Request& req, httplib::Response& res) {
+        const Value v = films.get(req.matches[1].str());
+        if (v.is_null()) send_json(res, Value::object({{"error", "no such film"}}), 404); else send_json(res, v);
+    });
+    svr.Post(R"(/api/films/(journey-[0-9x-]+))", [&](const httplib::Request& req, httplib::Response& res) {
+        try { const Value b = Value::parse(req.body); send_json(res, films.act(req.matches[1].str(), b["action"].str(), b)); }
+        catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
     });
     svr.Get(R"(/journey/(journey-[0-9x-]+)\.(mp4|png|jpg))", [&](const httplib::Request& req, httplib::Response& res) {
         const std::string name = req.matches[1].str(), ext = req.matches[2].str();
@@ -647,7 +563,6 @@ int serve(Library& lib, const ServeOptions& opt) {
     tinies.join();
     job.stop = true;
     if (job.th.joinable()) job.th.join();
-    if (film.th.joinable()) film.th.join();
     if (!listened) { std::fprintf(stderr, "kairophoto: cannot listen on %s:%d (in use?)\n", opt.host.c_str(), opt.port); return 1; }
     return 0;
 }

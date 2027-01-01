@@ -4,6 +4,8 @@
 // journey() works out the stops from the catalogue; write_journey_project() writes them as an HTML project (the
 // Hyperframes format: index.html, assets/) that KairoFrame renders to MP4 (render_journey()).
 #pragma once
+#include <atomic>
+#include <functional>
 #include <string>
 #include "core/analyze.hpp"
 #include "core/library.hpp"
@@ -18,9 +20,12 @@ struct JourneyOptions {
     int min_photos = 10;         // a stop with fewer pictures is left out
     int max_stops = 0;           // stops at most (0: 6 + 2 a year, at most 24: 16 for 5 years): whole trips (up to 8 stops
                                  // each), every year's largest first, then by size
+    bool all = false;            // every stop, of every trip (max_stops is not looked at): a long film
     bool hide_home = true;       // where one lives (each year: the place of most days with pictures) is not a stop
     int picks = 3;               // photos shown at each stop
     bool no_people = true;       // only photos with nobody in them (no face found, not of people; looked at by the AI)
+    std::function<void(int, int)> progress;       // stops whose photos are chosen, of how many
+    std::atomic<bool>* stop = nullptr;
 };
 
 // {from, to (YYYY-MM-DD), years_text, stops[{place, place_en, country, lat, lon, start, end, pictures, picks[ids]}],
@@ -29,7 +34,7 @@ struct JourneyOptions {
 json::Value journey(Library& lib, const JourneyOptions& o);
 
 struct JourneyFilm {
-    std::string lang = "zh";     // zh | en
+    std::string lang = "zh";     // zh | tw | ja | en
     int width = 1080, height = 1920;
     double seconds = 0;          // 0: from the number of stops (about 2.5 s a stop)
     bool photos = true;          // the stops' photos on cards
@@ -52,8 +57,13 @@ double write_journey_project(Library& lib, const json::Value& journey, const Jou
 
 // KairoFrame: on PATH, beside this program, or where its installer puts it; "" when it is not installed
 std::string find_kairoframe();
-// Renders the project in dir to out (MP4) and a picture of its last frame to poster (PNG; "" for none). False with
-// `error` set when KairoFrame is missing or fails.
-bool render_journey(const std::string& dir, const std::string& out, const std::string& poster, double seconds, std::string& error);
+
+// Makes the film: rendered by KairoFrame a few stops at a time, each part with its own photos only (so a film of hundreds
+// of stops takes no longer a minute of film than a short one), the parts joined, the sound mixed here (music shorter than
+// the film is played again). The parts are made in the folder work and found there again: a film that was stopped goes on,
+// with the same journey and film. poster: a picture of the last frame (PNG, and a small .jpg beside it; "": none).
+struct FilmProgress { int part = 0, parts = 0; double made = 0, fresh = 0, seconds = 0; bool sound = false; };   // made: seconds of film there; fresh: of them by this run
+bool make_film(Library& lib, const json::Value& journey, const JourneyFilm& film, const Tools& tools, const std::string& work, const std::string& out,
+               const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error);
 
 }  // namespace kp

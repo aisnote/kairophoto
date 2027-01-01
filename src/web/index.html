@@ -50,6 +50,18 @@ main { padding:12px 16px 60px; }
 #actions p { margin:0 0 8px; }
 #actions .dim { color:var(--dim); font-size:13px; }
 #actions .row button { padding:8px 14px; }
+#films { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap:14px; align-items:start; }
+.film { background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.film video { display:block; width:100%; max-height:56vh; background:#000; }
+.film .ft { padding:10px 12px 12px; }
+.film .ft > * + * { margin-top:8px; }
+.film .dim { color:var(--dim); font-size:13px; }
+.film .fbad { color:var(--warn); font-size:13px; overflow-wrap:anywhere; }
+.film .row button { padding:7px 12px; }
+.film details summary { cursor:pointer; font-size:13px; color:var(--dim); }
+.film .fplaces { margin-top:6px; line-height:1.6; max-height:220px; overflow:auto; }
+.film .jobbar { height:5px; border-radius:3px; background:var(--line); overflow:hidden; margin-top:6px; }
+.film .jobbar i { display:block; height:100%; width:0; background:var(--acc); transition:width .6s; }
 #actions ul { margin:8px 0 0; padding-left:18px; color:var(--dim); font-size:13px; word-break:break-all; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:6px; }
 .tile { position:relative; aspect-ratio:1; background:#20242b; border-radius:6px; overflow:hidden; cursor:pointer; border:2px solid transparent; }
@@ -322,6 +334,7 @@ const VIEWS = [
   { key:"pet", label:T("宠物", "Pets"), f:{flag:"pet"}, stat:s=>s.flags.pet },
   { key:"events", label:T("事件", "Events"), events:true, stat:s=>s.events, unit:T("个", "") },
   { key:"places", label:T("地点", "Places"), places:true, stat:s=>s.places, unit:T("个", "") },
+  { key:"films", label:T("旅程视频", "Journey films"), films:true, stat:s=>s.films },
   { key:"exact", label:T("完全重复", "Exact copies"), groups:"exact", stat:s=>s.groups.exact, unit:T("组", " groups") },
   { key:"similar", label:T("相似", "Similar"), groups:"similar", stat:s=>s.groups.similar, unit:T("组", " groups") },
   { key:"suggest", label:T("建议删除", "Suggested to delete"), f:{suggest:"1"}, stat:s=>s.suggest_delete.count },
@@ -368,7 +381,7 @@ async function loadStats() {
                                     ` · ${stats.suggest_delete.count} suggested to delete, ${gb(stats.suggest_delete.bytes)} to free`) : "");
   $("chips").innerHTML = VIEWS.map(v => {
     const n = v.key === "all" ? stats.all.count : v.key === "photo" ? stats.photos.count : v.key === "video" ? stats.videos.count : (v.stat ? v.stat(stats) || 0 : 0);
-    if (!n && !["all","photo","video","suggest","trashed"].includes(v.key)) return "";
+    if (!n && !["all","photo","video","suggest","trashed","films"].includes(v.key)) return "";
     return `<span class="chip${v === view ? " on" : ""}" data-k="${v.key}">${v.label}<b>${n}${v.unit||""}</b></span>`;
   }).join("");
   {
@@ -435,7 +448,7 @@ function tile(f, i, groupBest) {
 async function reload() {
   items = []; total = 0; done = false; groupsOffset = 0; $("content").innerHTML = ""; scroller.scrollTop = 0;
   curShown = null; paintCurrent();
-  gen++; pages = new Map(); fsOne = new Map(); tl = null; $("fslabel").textContent = ""; flat = !(view.events || view.persons || view.places || view.groups);
+  gen++; pages = new Map(); fsOne = new Map(); tl = null; $("fslabel").textContent = ""; flat = !(view.events || view.persons || view.places || view.groups || view.films);
   $("restore").style.display = view.key === "trashed" ? "" : "none";
   $("trash").style.display = view.key === "trashed" ? "none" : "";
   if (view.person) await personCrumb();
@@ -865,6 +878,9 @@ async function more() {
       done = true;
       $("more").textContent = r.with_gps ? T(`${r.with_gps} 个文件带 GPS 位置`, `${r.with_gps} files with a GPS position`) +
         (r.unnamed ? T(`，${r.unnamed} 个还没有地名（缺少 models\\places.tsv）`, `, ${r.unnamed} without a place name yet (models\\places.tsv is missing)`) : "") : T("没有带 GPS 位置的文件", "No file has a GPS position");
+    } else if (view.films) {
+      await loadFilms();
+      done = true;
     } else if (view.groups) {
       const g = await api(`/api/groups?kind=${view.groups}&limit=40&offset=${groupsOffset}`);
       groupsOffset += g.list.length;
@@ -1074,7 +1090,8 @@ const jobRunning = () => !!(job && job.running);
 async function renderActions() {
   const a = $("actions");
   a.innerHTML = "";
-  if (view.places) { journeyPanel(a); return; }
+  if (view.films) { journeyPanel(a); return; }
+  if (view.places) { a.innerHTML = `<div class="row"><span style="flex:1;min-width:180px">${T("把去过的地方做成一段地图动画（旅程视频）。", "The places you went to, as an animated map: the journey film.")}</span><a href="#v=films"><button class="primary">${T("生成和管理旅程视频", "Make and manage films")}</button></a></div>`; return; }
   const copiesView = ["exact", "similar", "suggest"].includes(view.key);
   if (!stats || !stats.trash_dir || (!copiesView && view.key !== "trashed")) return;
   const busy = jobRunning() ? ` disabled title="${T("后台正在进行，见页面顶部", "Running in the background: see the top of the page")}"` : "";
@@ -1103,13 +1120,14 @@ async function renderActions() {
   } catch (e) { a.innerHTML = `<p class="dim">${T("出错了：", "Failed: ")}${esc(e.message)}</p>`; }
 }
 // ------------------------------------------------------------------------------------------------ the journey film
-// In the places view: the trips of the last 5 or 10 years as an animated map (MP4), made on the computer by KairoFrame.
-// The page starts it, then asks how it goes every 2 s; the film stays on the computer and is shown here when done.
+// The journey films (#v=films): the trips of the last years as an animated map (MP4), made on the computer by KairoFrame, one
+// after the other. The page only asks for them and shows how it goes (/api/films): closing or reloading it changes nothing.
 let filmTimer = 0;
 function journeyPanel(a) {
   a.innerHTML = `<p><b>${T("旅程视频", "Journey film")}</b> · ${T("把过去几年去过的地方做成一段地图动画（MP4），可以发到社交媒体。",
                      "The places of the last years as an animated map (MP4), to share on social media.")}</p>` +
     `<div class="row">` +
+    `<select id="jstops" title="${T("放进哪些站点", "Which stops")}"><option value="pick">${T("精选站点", "The best stops")}</option><option value="1">${T("全部站点（长视频）", "Every stop (long film)")}</option><option value="3">${T("全部站点，至少 3 张照片", "Every stop, 3 photos or more")}</option><option value="10">${T("全部站点，至少 10 张照片", "Every stop, 10 photos or more")}</option></select>` +
     `<select id="jspan"><option value="custom">${T("自定义年月…", "Choose months…")}</option>` +
       [[3, "过去 3 个月", "Last 3 months"], [6, "过去 6 个月", "Last 6 months"], [12, "过去 1 年", "Last year"], [24, "过去 2 年", "Last 2 years"],
        [60, "过去 5 年", "Last 5 years"], [120, "过去 10 年", "Last 10 years"], [180, "过去 15 年", "Last 15 years"], [240, "过去 20 年", "Last 20 years"]]
@@ -1125,7 +1143,7 @@ function journeyPanel(a) {
     `<input type="file" id="jfile" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus" style="display:none">` +
     `<label class="dim" title="${T("飞往下一站时的“嗖”、照片出现时的轻响", "A whoosh for each flight, a soft pop for each photo")}"><input type="checkbox" id="jsounds" checked> ${T("音效", "Sounds")}</label>` +
     `<button class="primary" id="jgo">${T("生成旅程视频", "Make the film")}</button></div>` +
-    `<div id="jout"></div>`;
+    `<p class="dim" id="jplan" style="margin:8px 0 0"></p><div id="jout"></div>`;
   // the time: a span up to today, or chosen months (by default the last five years, month by month)
   const ym = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
   const now = new Date();
@@ -1133,13 +1151,36 @@ function journeyPanel(a) {
   $("jfrom").value = ym(new Date(now.getFullYear() - 5, now.getMonth(), 1));
   $("jto").value = ym(now);
   $("jpsec").value = "3";
-  for (const id of ["jspan", "jsize", "jfrom", "jto", "jpsec"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
+  for (const id of ["jstops", "jspan", "jsize", "jfrom", "jto", "jpsec"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
   if (!$("jspan").value) $("jspan").value = "60";
+  if (!$("jstops").value) $("jstops").value = "pick";
   if (!$("jpsec").value) $("jpsec").value = "3";             // a value from before (or none): the default
   const showCustom = () => { $("jcustom").style.display = $("jspan").value === "custom" ? "" : "none"; };
   showCustom();
-  for (const id of ["jspan", "jsize", "jfrom", "jto", "jpsec"]) $(id).onchange = () => { showCustom(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
-  $("jphotos").onchange = () => { $("jnopeople").disabled = $("jpsec").disabled = !$("jphotos").checked; };
+  const when = () => {
+    const span = $("jspan").value;
+    if (span !== "custom") return { months:+span };
+    if (!/^\d{4}-\d{2}$/.test($("jfrom").value) || !/^\d{4}-\d{2}$/.test($("jto").value)) throw new Error(T("请选择开始和结束的年月（如 2021-03）", "Choose the first and the last month (like 2021-03)"));
+    if ($("jfrom").value > $("jto").value) throw new Error(T("开始的年月晚于结束的年月", "The first month comes after the last"));
+    return { from:$("jfrom").value, to:$("jto").value };
+  };
+  const which = () => $("jstops").value === "pick" ? {} : { all:true, min:+$("jstops").value };
+  // how many stops that makes, and about how long the film
+  let planned = 0;
+  const plan = async () => {
+    const n = ++planned;
+    try {
+      const q = { ...when(), ...which(), plan:1 }; if (q.all) q.all = 1; if (!$("jhome").checked) q.show_home = 1;
+      const r = await api("/api/journey?" + new URLSearchParams(q));
+      if (n !== planned || !$("jplan")) return;
+      const s = r.stops.length, len = 7 + s * ($("jphotos").checked ? +$("jpsec").value + 2.9 : 3);
+      $("jplan").textContent = s ? T(`${s} 站，视频约 ${lengthText(len)}，制作需要${minutesText(len * 620)}`, `${s} stops, a film of about ${lengthText(len)}, made in ${minutesText(len * 620)}`) : T("这段时间里没有这样的站点。", "No such stops in this time.");
+    } catch (e) { if (n === planned && $("jplan")) $("jplan").textContent = e.message; }
+  };
+  plan();
+  $("jhome").onchange = plan;
+  for (const id of ["jstops", "jspan", "jsize", "jfrom", "jto", "jpsec"]) $(id).onchange = () => { showCustom(); plan(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
+  $("jphotos").onchange = () => { $("jnopeople").disabled = $("jpsec").disabled = !$("jphotos").checked; plan(); };
   // the music: what comes with kairophoto (CC0), or a file from this phone or computer (sent to the computer, kept there)
   let lastMusic = "";
   const fillMusic = r => {
@@ -1176,48 +1217,87 @@ function journeyPanel(a) {
   $("jgo").onclick = async () => {
     $("jgo").disabled = true;
     try {
-      const span = $("jspan").value, custom = span === "custom";
-      if (custom && (!/^\d{4}-\d{2}$/.test($("jfrom").value) || !/^\d{4}-\d{2}$/.test($("jto").value)))
-        throw new Error(T("请选择开始和结束的年月（如 2021-03）", "Choose the first and the last month (like 2021-03)"));
-      if (custom && $("jfrom").value > $("jto").value) throw new Error(T("开始的年月晚于结束的年月", "The first month comes after the last"));
-      const when = custom ? { from:$("jfrom").value, to:$("jto").value } : { months:+span };
-      const r = await api("/api/journey/film", { ...when, size:$("jsize").value, lang:LANG,
-                                                 photos:$("jphotos").checked, show_home:!$("jhome").checked,
-                                                 with_people:!$("jnopeople").checked, music:$("jmusic").value, sounds:$("jsounds").checked,
-                                                 photo_seconds:+$("jpsec").value });
-      showFilm(r);
-    } catch (e) { $("jout").innerHTML = `<p class="dim">${esc(e.message)}</p>`; $("jgo").disabled = false; }
+      await api("/api/films", { ...when(), ...which(), size:$("jsize").value, lang:LANG, photos:$("jphotos").checked, show_home:!$("jhome").checked,
+                                with_people:!$("jnopeople").checked, music:$("jmusic").value, sounds:$("jsounds").checked, photo_seconds:+$("jpsec").value });
+      $("jout").innerHTML = "";
+      await loadFilms();
+      const first = $("films").firstElementChild; if (first) first.scrollIntoView({ block:"nearest", behavior:"smooth" });
+    } catch (e) { $("jout").innerHTML = `<p class="dim">${esc(e.message)}</p>`; }
+    if ($("jgo")) $("jgo").disabled = false;
   };
-  api("/api/journey/film").then(showFilm).catch(() => {});
 }
-function showFilm(r) {
-  const out = $("jout");
-  if (!out) return;                                         // another view now
+const lengthText = s => { s = Math.round(s); return s < 60 ? T(`${s} 秒`, `${s} s`) : T(`${Math.floor(s / 60)} 分 ${s % 60} 秒`, `${Math.floor(s / 60)} min ${s % 60} s`); };
+// the list: each film's card is drawn again only when something about it changed (one may be playing); how far it is, in place
+function filmHow(f) {
+  if (f.state === "queued") return [T("排队中，前面的做完就开始", "Waiting for the one before it"), 0];
+  if (f.stage === "choosing") return [f.parts ? T(`正在挑选照片：第 ${f.part + 1} / ${f.parts} 站`, `Choosing photos: stop ${f.part + 1} of ${f.parts}`) : T("正在找出所有站点…", "Finding the stops…"), 0];
+  if (f.stage === "sound") return [T("正在配音乐和音效…", "Adding the music and sounds…"), 99];
+  const pct = f.seconds ? Math.min(99, Math.floor(f.made_s * 100 / f.seconds)) : 0;
+  const left = f.new_s > 0 ? (f.now_ms - f.render_ms) / f.new_s * (f.seconds - f.made_s) : 0;
+  return [T(`正在制作画面：${pct}%（第 ${Math.min(f.part + 1, f.parts || 1)} / ${f.parts || 1} 段）`, `Making the pictures: ${pct}% (part ${Math.min(f.part + 1, f.parts || 1)} of ${f.parts || 1})`) + (left > 0 ? " · " + T("还要", "") + minutesText(left) + T("", " left") : ""), pct];
+}
+function filmCard(f) {
+  const o = f.options || {}, busy = f.state === "queued" || f.state === "making", made = new Date(f.finished_ms || f.created_ms);
+  const span = f.years_text || (o.from ? o.from + "–" + (o.to || "") : "");
+  const title = f.title || [T("旅程视频", "Journey film"), span].filter(Boolean).join(" ");
+  const facts = [f.stops ? T(`${f.stops} 站`, `${f.stops} stops`) : "", o.all ? T("全部站点", "every stop") : "", f.state === "done" && f.seconds ? lengthText(f.seconds) : "", f.bytes ? gb(f.bytes) : "",
+    { "1080x1920":T("竖屏 9:16", "Portrait 9:16"), "1080x1080":T("方形 1:1", "Square 1:1"), "1920x1080":T("横屏 16:9", "Landscape 16:9") }[o.size], dateText(made.getFullYear() + "-" + String(made.getMonth() + 1).padStart(2, "0") + "-" + String(made.getDate()).padStart(2, "0"), true)].filter(Boolean).join(" · ");
+  const b = (act, text, cls) => `<button data-film="${act}"${cls ? ` class="${cls}"` : ""}>${text}</button>`;
+  const wide = { "1920x1080":"16/9", "1080x1080":"1/1" }[o.size] || "9/16";
+  return (f.video ? `<video src="${f.video}" poster="${f.thumb}" style="aspect-ratio:${wide}" preload="none" controls playsinline></video>` : "") +
+    `<div class="ft"><b>${esc(title)}</b><div class="dim">${esc(facts)}</div>` +
+    (busy ? `<div class="fhow"><span></span><div class="jobbar"><i></i></div></div>` : "") +
+    (f.state === "failed" ? `<div class="fbad">${f.video ? T("重新生成没有成功，原来的视频还在：", "Making it again failed, the film from before is still here: ") : T("没有做成：", "Not made: ")}${esc(f.error)}</div>` : "") +
+    (f.state === "stopped" ? `<div class="dim">${T("已停止，做好的部分还留着，可以接着做。", "Stopped. The parts made so far are kept: it can go on.")}</div>` : "") +
+    (f.stops ? `<details><summary>${T("看有哪些站点", "Its stops")}</summary><div class="dim fplaces"></div></details>` : "") +
+    `<div class="row">` + (f.video ? `<a href="${f.video}&download=1"><button class="primary">${T("下载视频", "Download the film")}</button></a><a href="${f.poster}&download=1"><button>${T("下载封面图", "Download its picture")}</button></a>` : "") +
+    (busy ? b("stop", T("停止", "Stop")) : (f.state === "stopped" || f.state === "failed" ? b("go_on", T("接着做", "Go on"), f.video ? "" : "primary") : "") + b("remake", T("重新生成", "Make again"))) +
+    b("rename", T("改名", "Rename")) + b("delete", T("删除", "Delete"), "danger") + `</div></div>`;
+}
+async function loadFilms() {
   clearTimeout(filmTimer);
-  const j = r.journey;
-  const stops = j && j.stops ? `<p class="dim">${T(`${j.years_text}：${j.stops.length} 站`, `${j.years_text}: ${j.stops.length} stops`)}` +
-    (j.home_hidden && j.homes && j.homes.length ? T("（常住地不出现在视频里）", " (where you live is left out)") : "") +
-    (j.no_people ? (j.persons_checked ? T("（照片里不含人物）", " (no people in the photos)")
-                                      : T("（只按人脸排除人物：缺少人物检测模型 models/person）", " (people left out by their faces only: no person model, models/person)")) : "") + " · " +
-    j.stops.map(s => `${s.start.slice(0, 7).replace("-", ".")} ${esc(placeName(s.place, s.place_en).split(EN ? ", " : " · ")[0])}`).join(" → ") + `</p>` : "";
-  if (r.running) {
-    const sec = Math.round((r.now_ms - r.started_ms) / 1000);
-    out.innerHTML = stops + `<p>${!j ? T(`正在挑选每站的照片（逐张检查有没有人）…已用 ${sec} 秒`, `Choosing each stop's photos (checking each for people)… ${sec} s so far`)
-                                     : T(`正在电脑上生成视频…已用 ${sec} 秒（一般 1–3 分钟，关掉页面也会继续）`, `Making the film on the computer… ${sec} s so far (usually 1–3 minutes; it goes on if you close the page)`)}</p>`;
-    $("jgo").disabled = true;
-    filmTimer = setTimeout(() => api("/api/journey/film").then(showFilm).catch(() => {}), 2000);
-    return;
+  if (!view.films) return;
+  let r;
+  try { r = await api("/api/films"); } catch (e) { filmTimer = setTimeout(loadFilms, 5000); return; }
+  if (!view.films) return;
+  let box = $("films");
+  if (!box) { $("content").innerHTML = `<div id="films"></div>`; box = $("films"); }
+  const there = new Map([...box.children].map(e => [e.dataset.id, e]));
+  let before = null;
+  for (const f of r.films) {
+    const sign = JSON.stringify([f.state, f.video, f.title, f.error, f.stops, f.seconds && f.state === "done"]);
+    let e = there.get(f.id);
+    there.delete(f.id);
+    if (!e) { e = document.createElement("div"); e.className = "film"; e.dataset.id = f.id; }
+    if (e.dataset.sign !== sign) { e.innerHTML = filmCard(f); e.dataset.sign = sign; }
+    e.film = f;
+    if (before ? before.nextSibling !== e : box.firstChild !== e) box.insertBefore(e, before ? before.nextSibling : box.firstChild);
+    before = e;
+    const how = e.querySelector(".fhow");
+    if (how) { const [text, pct] = filmHow(f); how.querySelector("span").textContent = text; how.querySelector("i").style.width = pct + "%"; }
   }
-  $("jgo").disabled = false;
-  if (r.error) { out.innerHTML = stops + `<p class="dim">${T("没有做成：", "Not made: ")}${esc(r.error)}</p>`; return; }
-  if (!r.video) { out.innerHTML = ""; return; }
-  const v = r.video + "?v=" + r.finished_ms, p = (r.thumb || r.poster) + "?v=" + r.finished_ms;
-  out.innerHTML = stops +
-    `<video src="${v}" poster="${p}" preload="none" controls playsinline style="display:block;max-width:100%;max-height:70vh;margin:8px 0;border-radius:8px;background:#000"></video>` +
-    `<div class="row"><a href="${r.video}?download=1"><button class="primary">${T("下载视频", "Download the film")}</button></a>` +
-    `<a href="${r.poster}?download=1"><button>${T("下载封面图", "Download its picture")}</button></a>` +
-    (r.seconds ? `<span class="dim">${Math.round(r.seconds)} ${T("秒", "s")}</span>` : "") + `</div>`;
+  for (const e of there.values()) e.remove();
+  const n = r.films.length;
+  $("more").textContent = n ? T("视频都存在这台电脑上，关掉或刷新页面不影响制作。", "The films are kept on the computer; closing or reloading this page does not stop them.") : T("还没有视频。选好上面的选项，点“生成旅程视频”。", "No films yet. Choose above, then \"Make the film\".");
+  if (!r.kairoframe && $("jout") && !$("jout").innerHTML) $("jout").innerHTML = `<p class="dim">${T("这台电脑还没有安装 KairoFrame（用它生成视频）：", "KairoFrame is not installed on this computer: it makes the films: ")}<a href="https://github.com/aisnote/kairoframe" target="_blank" rel="noopener">github.com/aisnote/kairoframe</a></p>`;
+  if (r.films.some(f => f.state === "queued" || f.state === "making")) filmTimer = setTimeout(loadFilms, 2000);
 }
+$("content").addEventListener("click", async e => {
+  const b = e.target.closest("[data-film]"); if (!b) return;
+  const card = b.closest(".film"), f = card.film, act = b.dataset.film, body = { action:act };
+  if (act === "delete" && !confirm(T("删除这个视频？文件会从电脑上永久删除，照片不受影响。", "Delete this film? Its file is deleted from the computer for good; the photos are not touched."))) return;
+  if (act === "remake" && !confirm(f.video ? T("按原来的选项重新生成？会用上新加的照片。新的做好之前，原来的视频还在。", "Make it again with the same choices, and the photos added since? The film there stays until the new one is ready.") : T("从头开始重新生成？", "Make it again from the beginning?"))) return;
+  if (act === "rename") { const t = prompt(T("视频的名字（留空用默认的）", "The film's name (empty: the usual one)"), f.title || ""); if (t === null) return; body.title = t.trim(); }
+  b.disabled = true;
+  try { await api("/api/films/" + f.id, body); } catch (x) { toast(x.message); }
+  b.disabled = false;
+  await loadFilms(); loadStats();
+});
+$("content").addEventListener("toggle", async e => {
+  const d = e.target; if (!d.open || !d.closest || !d.closest(".film")) return;
+  const box = d.querySelector(".fplaces"); if (box.textContent) return;
+  try { const f = await api("/api/films/" + d.closest(".film").dataset.id); box.textContent = (f.places || []).map(s => s.start.slice(0, 7).replace("-", ".") + " " + placeName(s.place, s.place_en).split(EN ? ", " : " · ")[0]).join(" → "); } catch (x) { box.textContent = x.message; }
+}, true);
 function minutesText(ms) {
   const m = Math.round(ms / 60000);
   return m < 1 ? T("不到 1 分钟", "under a minute") : m < 60 ? T(`约 ${m} 分钟`, `about ${m} min`) : T(`约 ${Math.floor(m / 60)} 小时 ${m % 60} 分`, `about ${Math.floor(m / 60)} h ${m % 60} min`);

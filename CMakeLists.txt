@@ -157,7 +157,7 @@ elseif(KP_RPATH)
   set(CMAKE_BUILD_RPATH ${KP_RPATH})
 endif()
 
-add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp src/core/lines_ja.cpp src/core/lang.cpp "${GEN}/lang_js.cpp" "${GEN}/lang_ja_js.cpp" "${GEN}/lang_tw_js.cpp" "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
+add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/films.cpp src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp src/core/lines_ja.cpp src/core/lang.cpp "${GEN}/lang_js.cpp" "${GEN}/lang_ja_js.cpp" "${GEN}/lang_tw_js.cpp" "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
 target_link_libraries(kairophoto PRIVATE kpcore)
 target_compile_options(kairophoto PRIVATE -Wall -Wextra -Wno-unused-parameter)
 if(WIN32)

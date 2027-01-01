@@ -39,13 +39,13 @@ kairophoto poster 12345                       # one photo as a Happy New Year po
 kairophoto journey --video journey.mp4        # the journey film: the last 5 years of trips as an animated map (--years 10; --lang en; --size 1080x1080)
 ```
 
-The journey film (`journey`; on the web page, in Places): a flight from place to place in time order, with the year, the
+The journey film (`journey`; on the web page, under "Journey films", where the films made are kept, made again, renamed and deleted): a flight from place to place in time order, with the year, the
 place, the dates and a few photos, and at the end the whole route and the totals; portrait 9:16 (square and landscape too),
 ready for social media. Where you live (each year, the place of most days with pictures, and 40 km around it) is left out
 unless `--show-home` is given, and the photos are landscapes and places only (never documents, cards, screens or things) in which no face and no person (from behind or far away too: the person detector in
 `models/person`) was found, unless `--with-people` is given.
 Stops are chosen trip by trip: every year's largest trip first, up to 8 stops a trip, 16 stops at most for 5 years and 24
-for 10 (`--max`); a stop needs 10 pictures (`--min`) and is named after a big city near it when there is one ("Tokyo",
+for 10 (`--max`), or every stop with `--all`, for a long film; a stop needs 10 pictures (`--min`; one with `--all`) and is named after a big city near it when there is one ("Tokyo",
 not the district). Music: one of the 4 that come with it (CC0, public domain: `--music list`), your own file (`--music FILE`;
 on the page, from the phone) or none; a soft whoosh and pop for the flights and photos (`--no-sounds`; CC0, from Kenney).
 [KairoFrame](https://github.com/aisnote/kairoframe) renders it (installed separately); the map is

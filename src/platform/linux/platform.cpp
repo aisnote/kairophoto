@@ -310,7 +310,7 @@ std::string find_program(const std::string& name) {
     return "";
 }
 
-bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error) {
+bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error, const std::atomic<bool>* stop) {
     out.clear();
     if (args.empty()) { error = "nothing to run"; return false; }
     int fds[2];
@@ -324,21 +324,26 @@ bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms,
     for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
     pid_t pid = 0;
+    posix_spawnattr_t at;                       // stop: a process group of its own, to end it with what it starts
+    posix_spawnattr_init(&at);
+    if (stop) { posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP); posix_spawnattr_setpgroup(&at, 0); }
     // a program name without a slash is looked up in PATH, as on Windows
-    const int rc = args[0].find('/') == std::string::npos ? ::posix_spawnp(&pid, args[0].c_str(), &fa, nullptr, argv.data(), environ)
-                                                          : ::posix_spawn(&pid, args[0].c_str(), &fa, nullptr, argv.data(), environ);
+    const int rc = args[0].find('/') == std::string::npos ? ::posix_spawnp(&pid, args[0].c_str(), &fa, &at, argv.data(), environ)
+                                                          : ::posix_spawn(&pid, args[0].c_str(), &fa, &at, argv.data(), environ);
     posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
     ::close(fds[1]);
     if (rc != 0) { error = "cannot start " + args[0] + ": " + err_text(rc); ::close(fds[0]); return false; }
     const auto t0 = std::chrono::steady_clock::now();
-    bool timed_out = false, eof = false;
+    bool timed_out = false, eof = false, ended = false;
     char buf[1 << 16];
     while (!eof) {
-        int wait = -1;
+        if (stop && stop->load()) { ended = true; break; }
+        int wait = stop ? 200 : -1;
         if (timeout_ms > 0) {
             const auto left = timeout_ms - std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
             if (left <= 0) { timed_out = true; break; }
-            wait = int(std::min<int64_t>(left, 1000));
+            wait = int(std::min<int64_t>(left, stop ? 200 : 1000));
         }
         struct pollfd p{fds[0], POLLIN, 0};
         const int r = ::poll(&p, 1, wait);
@@ -348,10 +353,11 @@ bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms,
         if (got > 0) out.append(buf, size_t(got));
         else if (got == 0 || errno != EINTR) eof = true;
     }
-    if (timed_out) ::kill(pid, SIGKILL);
+    if (timed_out || ended) ::kill(stop ? -pid : pid, SIGKILL);
     int status = 0;
     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     ::close(fds[0]);
+    if (ended) { error = "stopped"; return false; }
     if (timed_out) { error = args[0] + " took longer than " + std::to_string(timeout_ms / 1000) + " s"; return false; }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         error = args[0] + " failed (exit code " + std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status)) + ")";

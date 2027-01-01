@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <ctime>
 #include <map>
+#include <fstream>
+#include <filesystem>
+#include <cstring>
 #include <set>
 #include "core/ai_pass.hpp"
 #include "core/places.hpp"
@@ -311,12 +314,16 @@ Value journey(Library& lib, const JourneyOptions& o) {
     for (size_t i : best) if (int(chosen.size()) < max_stops) chosen.insert(trips[i].front());
     for (size_t i : order)
         for (size_t k : trips[i]) if (int(chosen.size()) < max_stops) chosen.insert(k);
+    if (o.all) for (size_t k = 0; k < named.size(); k++) chosen.insert(k);
     const std::vector<size_t> keep(chosen.begin(), chosen.end());      // in time order
 
     std::vector<Value> out;
     std::set<std::string> cities, countries;
     bool person_check = true;               // the person detector is there (else the faces alone say who is in a photo)
+    int chosen_for = 0;
     for (size_t k : keep) {
+        if (o.stop && o.stop->load()) break;
+        if (o.progress) o.progress(chosen_for++, int(keep.size()));
         const Named& n = named[k];
         const Stop& st = n.st;
         const PlaceSum& pl = places[n.main];
@@ -456,23 +463,15 @@ bool write_text(const std::string& path, const std::string& text, std::string& e
 }
 }  // namespace
 
-double write_journey_project(Library& lib, const Value& j, const JourneyFilm& film, const Tools& tools, const std::string& dir,
-                             std::string& error) {
-    const std::string sep = platform::native("/");
-    const std::string assets = dir + sep + "assets";
-    if (!platform::make_dirs(assets)) { error = "cannot make the folder " + assets; return -1; }
-    if (!j["stops"].size()) { error = "no stops: no trips with enough pictures in this time"; return -1; }
+namespace {
+constexpr int kFps = 30;
+std::filesystem::path path_of(const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); }
+double on_frame(double t) { return std::round(t * kFps) / kFps; }
+double fixed_scale(const JourneyFilm& film, double body, double rest) { return film.seconds > 0 ? std::clamp((film.seconds - rest) / body, 0.5, 2.0) : 1.0; }
 
-    // the world map, beside the table of places
-    const std::string places = find_places(lib.data());
-    std::string world;
-    if (places.empty() || !platform::read_file(places.substr(0, places.find_last_of("\\/")) + sep + "world.json", world, error)) {
-        error = "the world map (models/world.json) is missing: " + error;
-        return -1;
-    }
-
-    // the timing: a title, then for each stop the flight there (longer for a longer way) and a stay; at the end the
-    // whole route. Scaled to film.seconds when given.
+// the timing: a title, then for each stop the flight there (longer for a longer way) and a stay; at the end the
+// whole route. Scaled to film.seconds when given. Each stop begins on a frame: the film can be cut there.
+Value timed(const Value& j, const JourneyFilm& film) {
     const double intro = 1.6, out_fly = 1.8, out_hold = 3.6;
     // with photos: the place alone first (0.5 s), the photos coming in one after the other, staying photo_seconds, then
     // going (0.6 s) before the flight (journey.html's timing)
@@ -486,39 +485,104 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
     }
     double body = 0;
     for (double f : fly) body += f + stay;
-    double scale = 1;
-    if (film.seconds > 0) scale = std::clamp((film.seconds - intro - out_fly - out_hold) / body, 0.5, 2.0);
-
-    Value data = j;
-    Value list = Value::array();
-    double t = intro;
+    const double scale = fixed_scale(film, body, intro + out_fly + out_hold);
+    Value data = j, list = Value::array();
+    double t = on_frame(intro);
     for (size_t i = 0; i < stops.size(); i++) {
         Value s = stops[i];
-        const double a = t + fly[i] * scale, e = a + stay * scale;
+        const double a = t + fly[i] * scale, e = on_frame(a + stay * scale);
         s.set("s", t); s.set("a", a); s.set("e", e);
+        s.set("photos", Value::array());
         t = e;
-        // the photos: each one's large picture (made now when it was never opened), copied into the project
-        Value files = Value::array();
-        if (film.photos) {
-            for (auto& id : s["picks"].items()) {
-                const Value f = lib.file(id.integer());
-                if (f.is_null() || f["thumb"].str().empty()) continue;
-                const std::string key = f["thumb"].str(), prev = lib.preview_path(key);
-                std::string err, bytes;
-                if (!platform::exists(prev) && !make_preview(f["path"].str(), f["ext"].str(), f["kind"].str(), prev, tools, err))
-                    lib.log("journey", f["path"].str(), "the large picture could not be made: " + err);
-                const std::string src = platform::exists(prev) ? prev : lib.thumb_path(key);
-                const std::string name = "p" + std::to_string(id.integer()) + ".webp";
-                if (!platform::read_file(src, bytes, err) || !write_text(assets + sep + name, bytes, err)) {
-                    lib.log("journey", src, "not copied into the film: " + err);
-                    continue;
-                }
-                files.push("assets/" + name);
-            }
-        }
-        s.set("photos", files);
         list.push(s);
     }
+    data.set("stops", list);
+    data.set("lang", film.lang);
+    data.set("width", film.width);
+    data.set("height", film.height);
+    data.set("brand", film.brand);
+    data.set("out_fly", t);
+    data.set("out_arrive", t + out_fly);
+    data.set("duration", on_frame(t + out_fly + out_hold));
+    data.set("homes", Value::array());           // where one lives stays out of the film's folder
+    return data;
+}
+
+// the photos of a stop: each one's large picture (made now when it was never opened), copied into the project's assets
+Value photos_of(Library& lib, const Value& stop, const Tools& tools, const std::string& assets) {
+    const std::string sep = platform::native("/");
+    Value files = Value::array();
+    for (auto& id : stop["picks"].items()) {
+        const Value f = lib.file(id.integer());
+        if (f.is_null() || f["thumb"].str().empty()) continue;
+        const std::string key = f["thumb"].str(), prev = lib.preview_path(key);
+        std::string err, bytes;
+        if (!platform::exists(prev) && !make_preview(f["path"].str(), f["ext"].str(), f["kind"].str(), prev, tools, err))
+            lib.log("journey", f["path"].str(), "the large picture could not be made: " + err);
+        const std::string src = platform::exists(prev) ? prev : lib.thumb_path(key);
+        const std::string name = "p" + std::to_string(id.integer()) + ".webp";
+        if (!platform::read_file(src, bytes, err) || !write_text(assets + sep + name, bytes, err)) {
+            lib.log("journey", src, "not copied into the film: " + err);
+            continue;
+        }
+        files.push("assets/" + name);
+    }
+    return files;
+}
+
+bool world_map(Library& lib, std::string& world, std::string& error) {          // beside the table of places
+    const std::string dir = models_dir(lib);
+    if (!dir.empty() && platform::read_file(dir + platform::native("/world.json"), world, error)) return true;
+    error = "the world map (models/world.json) is missing: " + error;
+    return false;
+}
+
+bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, const Value& data, double seconds, const std::string& audio, const std::string& world, std::string& error) {
+    const std::string sep = platform::native("/"), assets = dir + sep + "assets";
+    char dur[32];
+    std::snprintf(dur, sizeof dur, "%.4f", seconds);
+    std::string html = replace_all(kJourneyHtml, "{{W}}", std::to_string(film.width));
+    html = replace_all(html, "{{H}}", std::to_string(film.height));
+    html = replace_all(html, "{{D}}", dur);
+    html = replace_all(html, "{{LANG}}", html_lang(film.lang));
+    own_fonts(html, film.lang, models_dir(lib) + sep + "fonts", dir);
+    html = replace_all(html, "{{AUDIO}}", audio);
+    return write_text(dir + sep + "index.html", html, error) && write_text(assets + sep + "lang.js", lang_js(), error) &&
+           write_text(assets + sep + "data.js", "window.KP_JOURNEY = " + data.dump() + ";\n", error) &&
+           write_text(assets + sep + "world.js", "window.KP_WORLD = " + world + ";\n", error);
+}
+
+std::string sound_file(Library& lib, const std::string& name) {
+    const std::string base = models_dir(lib) + platform::native("/sounds/") + name;
+    for (const char* e : {".ogg", ".wav", ".mp3"}) if (platform::exists(base + e)) return base + e;
+    return "";
+}
+std::string film_ffmpeg() {                       // KairoFrame's, else ours
+    const std::string kf = find_kairoframe();
+    std::string ff = kf.substr(0, kf.find_last_of("\\/")) + platform::native("/ffmpeg/ffmpeg");
+#ifdef _WIN32
+    ff += ".exe";
+#endif
+    return !kf.empty() && platform::exists(ff) ? ff : find_tools().ffmpeg;
+}
+}  // namespace
+
+double write_journey_project(Library& lib, const Value& j, const JourneyFilm& film, const Tools& tools, const std::string& dir,
+                             std::string& error) {
+    const std::string sep = platform::native("/");
+    const std::string assets = dir + sep + "assets";
+    if (!platform::make_dirs(assets)) { error = "cannot make the folder " + assets; return -1; }
+    if (!j["stops"].size()) { error = "no stops: no trips with enough pictures in this time"; return -1; }
+    std::string world;
+    if (!world_map(lib, world, error)) return -1;
+
+    Value data = timed(j, film), list = Value::array();
+    for (auto& x : data["stops"].items()) {
+        Value s = x;
+        if (film.photos) s.set("photos", photos_of(lib, s, tools, assets));
+        list.push(s);
+    }
+    data.set("stops", list);
     // photos of an earlier film in this folder that this one does not show: deleted (a photo taken out stays out)
     {
         std::set<std::string> used;
@@ -530,16 +594,7 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
         }, [](const std::string&, const std::string&) {});
         for (auto& p : stale) platform::remove_file(p);
     }
-    const double duration = std::round((t + out_fly + out_hold) * 100) / 100;
-    data.set("stops", list);
-    data.set("lang", film.lang);
-    data.set("width", film.width);
-    data.set("height", film.height);
-    data.set("brand", film.brand);
-    data.set("out_fly", t);
-    data.set("out_arrive", t + out_fly);
-    data.set("duration", duration);
-    data.set("homes", Value::array());           // where one lives stays out of the film's folder
+    const double duration = data["duration"].num();
 
     // the sound: the music under the whole film (faded in and out), a whoosh for each flight, a pop for each photo
     std::string audio;
@@ -555,68 +610,197 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
                  "\" data-volume=\"0.7\" data-fade-in=\"1\" data-fade-out=\"3\"></audio>\n";
     }
     if (film.sounds) {
-        const std::string sounds = models_dir(lib) + sep + "sounds" + sep;
-        std::string whoosh, pop;
-        for (const char* e : {"ogg", "wav", "mp3"}) {
-            if (whoosh.empty() && platform::exists(sounds + "whoosh." + e) && copy_in(sounds + "whoosh." + e, std::string("whoosh.") + e)) whoosh = std::string("assets/whoosh.") + e;
-            if (pop.empty() && platform::exists(sounds + "pop." + e) && copy_in(sounds + "pop." + e, std::string("pop.") + e)) pop = std::string("assets/pop.") + e;
+        std::string whoosh = sound_file(lib, "whoosh"), pop = sound_file(lib, "pop");
+        for (auto* s : {&whoosh, &pop}) {
+            if (s->empty()) continue;
+            const std::string name = (s == &whoosh ? "whoosh." : "pop.") + ext_of(*s);
+            *s = copy_in(*s, name) ? "assets/" + name : "";
         }
         for (auto& s : list.items()) {
             if (!whoosh.empty())
                 audio += "<audio src=\"" + whoosh + "\" data-start=\"" + num(s["s"].num()) + "\" data-duration=\"1.5\" data-volume=\"0.35\"></audio>\n";
             if (!pop.empty())
-                for (size_t j = 0; j < s["photos"].size(); j++)      // as each card comes in (journey.html: s.a + .5 + .18 j)
-                    audio += "<audio src=\"" + pop + "\" data-start=\"" + num(s["a"].num() + 0.55 + 0.18 * double(j)) + "\" data-duration=\"1\" data-volume=\"0.3\"></audio>\n";
+                for (size_t k = 0; k < s["photos"].size(); k++)      // as each card comes in (journey.html: s.a + .5 + .18 k)
+                    audio += "<audio src=\"" + pop + "\" data-start=\"" + num(s["a"].num() + 0.55 + 0.18 * double(k)) + "\" data-duration=\"1\" data-volume=\"0.3\"></audio>\n";
         }
     }
-    char dur[32];
-    std::snprintf(dur, sizeof dur, "%.2f", duration);
-    std::string html = replace_all(kJourneyHtml, "{{W}}", std::to_string(film.width));
-    html = replace_all(html, "{{H}}", std::to_string(film.height));
-    html = replace_all(html, "{{D}}", dur);
-    html = replace_all(html, "{{LANG}}", html_lang(film.lang));
-    own_fonts(html, film.lang, models_dir(lib) + sep + "fonts", dir);
-    html = replace_all(html, "{{AUDIO}}", audio);
-    if (!write_text(dir + sep + "index.html", html, error) ||
-        !write_text(assets + sep + "lang.js", lang_js(), error) ||
-        !write_text(assets + sep + "data.js", "window.KP_JOURNEY = " + data.dump() + ";\n", error) ||
-        !write_text(assets + sep + "world.js", "window.KP_WORLD = " + world + ";\n", error))
-        return -1;
-    return duration;
+    return write_page(lib, dir, film, data, duration, audio, world, error) ? duration : -1;
 }
 
-bool render_journey(const std::string& dir, const std::string& out, const std::string& poster, double seconds, std::string& error) {
-    const std::string kf = find_kairoframe();
-    if (kf.empty()) {
-        error = "KairoFrame is not installed (it renders the film): https://github.com/aisnote/kairoframe";
-        return false;
+namespace {
+constexpr int kRate = 48000;
+using Sound = std::vector<int16_t>;               // stereo
+bool decode_sound(const std::string& ff, const std::string& path, double most, const std::atomic<bool>* stop, Sound& s, std::string& error) {
+    std::string raw;
+    if (!platform::run({ff, "-v", "error", "-i", path, "-vn", "-t", std::to_string(most), "-f", "s16le", "-ac", "2", "-ar", std::to_string(kRate), "-"}, raw, 10 * 60 * 1000, error, stop)) return false;
+    s.resize(raw.size() / 4 * 2);
+    std::memcpy(s.data(), raw.data(), s.size() * 2);
+    if (s.empty()) error = "no sound in " + path;
+    return !s.empty();
+}
+
+// The film's sound as a WAV file, a second at a time: the music at 0.7, played again from the start (3 s into each other)
+// when it is shorter, faded in over 1 s and out over 3 s; a whoosh at each flight, a pop at each photo.
+bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const std::string& ff, const std::string& path, const std::atomic<bool>* stop, std::string& error) {
+    const double seconds = data["duration"].num();
+    const int64_t total = int64_t(seconds * kRate);
+    Sound music, whoosh, pop;
+    if (!film.music.empty() && !decode_sound(ff, film.music, std::min(seconds + 1, 1800.0), stop, music, error)) { error = "the music could not be read: " + error; return false; }
+    std::string none;
+    if (film.sounds) {
+        if (const std::string f = sound_file(lib, "whoosh"); !f.empty()) decode_sound(ff, f, 1.5, stop, whoosh, none);
+        if (const std::string f = sound_file(lib, "pop"); !f.empty()) decode_sound(ff, f, 1, stop, pop, none);
     }
-    std::string got, err;
-    if (!platform::run({kf, "render", dir, "-o", out, "--quality", "standard", "--crf", "21", "--json"}, got, 60 * 60 * 1000, err)) {
-        error = "KairoFrame could not render the film: " + err;
+    struct Event { int64_t at; const Sound* s; float gain; };
+    std::vector<Event> events;
+    for (auto& s : data["stops"].items()) {
+        if (!whoosh.empty()) events.push_back({int64_t(s["s"].num() * kRate), &whoosh, 0.35f});
+        if (!pop.empty()) for (size_t k = 0; k < s["photos"].size(); k++) events.push_back({int64_t((s["a"].num() + 0.55 + 0.18 * double(k)) * kRate), &pop, 0.3f});
+    }
+    std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.at < b.at; });
+
+    std::ofstream f(path_of(path), std::ios::binary);
+    auto u32 = [&](uint32_t v) { const char b[4] = {char(v), char(v >> 8), char(v >> 16), char(v >> 24)}; f.write(b, 4); };
+    auto u16 = [&](uint16_t v) { const char b[2] = {char(v), char(v >> 8)}; f.write(b, 2); };
+    const uint32_t bytes = uint32_t(total * 4);
+    f.write("RIFF", 4); u32(36 + bytes); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(2); u32(kRate); u32(kRate * 4); u16(4); u16(16); f.write("data", 4); u32(bytes);
+
+    const int64_t len = int64_t(music.size() / 2), cross = len > 20 * kRate ? 3 * kRate : 0, turn = std::max<int64_t>(1, len - cross);
+    size_t first = 0;
+    std::vector<float> mix(size_t(kRate) * 2);
+    Sound block(mix.size());
+    for (int64_t from = 0; from < total; from += kRate) {
+        if (stop && stop->load()) { error = "stopped"; return false; }
+        const int64_t n = std::min<int64_t>(kRate, total - from);
+        std::fill(mix.begin(), mix.end(), 0.f);
+        if (len) for (int64_t i = 0; i < n; i++) {
+            const int64_t t = from + i, play = t / turn, at = t % turn;
+            const float in = std::min(1.f, float(t) / kRate), end = std::min(1.f, float(total - t) / (3.f * kRate));
+            float l = 0, r = 0;
+            auto take = [&](int64_t p, float g) { if (p < len) { l += g * music[size_t(p) * 2]; r += g * music[size_t(p) * 2 + 1]; } };
+            const float x = cross && at < cross && play > 0 ? float(at) / float(cross) : 1.f;      // the turn: the one coming in, the one before going out
+            take(at, std::sqrt(x));
+            if (x < 1) take(turn + at, std::sqrt(1 - x));
+            mix[size_t(i) * 2] = l * 0.7f * in * end; mix[size_t(i) * 2 + 1] = r * 0.7f * in * end;
+        }
+        while (first < events.size() && events[first].at + 2 * kRate < from) first++;
+        for (size_t k = first; k < events.size() && events[k].at < from + n; k++) {
+            const Event& e = events[k];
+            const int64_t el = int64_t(e.s->size() / 2);
+            for (int64_t i = std::max<int64_t>(0, e.at - from); i < n && from + i - e.at < el; i++) {
+                const size_t p = size_t(from + i - e.at) * 2;
+                mix[size_t(i) * 2] += e.gain * (*e.s)[p]; mix[size_t(i) * 2 + 1] += e.gain * (*e.s)[p + 1];
+            }
+        }
+        for (size_t i = 0; i < size_t(n) * 2; i++) block[i] = int16_t(std::clamp(mix[i], -32767.f, 32767.f));
+        f.write(reinterpret_cast<const char*>(block.data()), std::streamsize(n * 4));
+    }
+    f.close();
+    if (!f) { error = "cannot write " + path; return false; }
+    return true;
+}
+}  // namespace
+
+bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tools& tools, const std::string& work, const std::string& out,
+               const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error) {
+    namespace fs = std::filesystem;
+    const std::string sep = platform::native("/"), kf = find_kairoframe(), ff = film_ffmpeg();
+    if (kf.empty()) { error = "KairoFrame is not installed (it renders the film): https://github.com/aisnote/kairoframe"; return false; }
+    if (ff.empty()) { error = "ffmpeg is missing (it joins the film's parts)"; return false; }
+    if (!j["stops"].size()) { error = "no stops: no trips with enough pictures in this time"; return false; }
+    if (!platform::make_dirs(work)) { error = "cannot make the folder " + work; return false; }
+    std::string world;
+    if (!world_map(lib, world, error)) return false;
+    auto stopped = [&] { if (!stop || !stop->load()) return false; error = "stopped"; return true; };
+    auto rm = [](const std::string& p) { std::error_code ec; fs::remove_all(path_of(p), ec); };
+    auto failed = [&](const std::string& what, const std::string& got) {
+        error = what + ": " + error;
         try {
             const Value v = Value::parse(got);
             if (v["error"].has("message")) error += ": " + v["error"]["message"].str() + (v["error"].has("hint") ? " (" + v["error"]["hint"].str() + ")" : "");
         } catch (...) {}
         return false;
-    }
-    if (!poster.empty()) {
-        char at[32];
-        std::snprintf(at, sizeof at, "%.2f", std::max(0.0, seconds - 0.5));
-        if (!platform::run({kf, "frame", dir, "--at", at, "-o", poster, "--json"}, got, 5 * 60 * 1000, err)) {
-            error = "the film is made, its picture could not be: " + err;
-            return true;
+    };
+
+    Value data = timed(j, film);
+    const size_t n = data["stops"].size(), each = 6;
+    FilmProgress p;
+    p.parts = int((n + each - 1) / each);
+    p.seconds = seconds = data["duration"].num();
+    const char* crf = seconds > 300 ? "25" : "21";                       // a long film: smaller, it is to be sent to a phone
+    const auto from_of = [&](size_t i) { return i == 0 ? 0.0 : i >= n ? seconds : data["stops"].items()[i]["s"].num(); };
+    std::string got, parts;
+    for (size_t from = 0; from < n; from += each) {
+        const size_t to = std::min(n, from + each);
+        const double t0 = from_of(from), t1 = from_of(to);
+        char name[32];
+        std::snprintf(name, sizeof name, "part-%03d", p.part);
+        const std::string dir = work + sep + name, done = dir + ".mp4", making = dir + ".new.mp4";
+        parts += "file '" + std::string(name) + ".mp4'\n";
+        if (stopped()) return false;
+        if (progress) progress(p);
+        if (!platform::exists(done)) {
+            rm(dir);
+            const std::string assets = dir + sep + "assets";
+            if (!platform::make_dirs(assets)) { error = "cannot make the folder " + assets; return false; }
+            // the whole route, and the photos of these stops and the one before (still going when this part begins)
+            Value part = data, list = Value::array();
+            size_t i = 0;
+            for (auto& x : data["stops"].items()) {
+                Value s = x;
+                if (film.photos && i + 1 >= from && i < to) s.set("photos", photos_of(lib, s, tools, assets));
+                list.push(s);
+                i++;
+            }
+            part.set("stops", list);
+            part.set("t0", t0);
+            if (!write_page(lib, dir, film, part, t1 - t0, "", world, error)) return false;
+            if (stopped()) return false;
+            error.clear();
+            if (!platform::run({kf, "render", dir, "-o", making, "--quality", "standard", "--crf", crf, "--no-skip", "--json"}, got, 60 * 60 * 1000, error, stop) || !platform::exists(making))
+                return stopped() ? false : failed("KairoFrame could not render the film", got);
+            if (to == n && !poster.empty()) {
+                char at[32];
+                std::snprintf(at, sizeof at, "%.2f", std::max(0.0, t1 - t0 - 0.5));
+                std::string e;
+                if (platform::run({kf, "frame", dir, "--at", at, "-o", work + sep + "last.png", "--json"}, got, 5 * 60 * 1000, e, stop)) e.clear();
+                else lib.log("journey", work, "the film's picture could not be made: " + e);
+            }
+            std::error_code ec;
+            fs::rename(path_of(making), path_of(done), ec);
+            if (ec) { error = "cannot write " + done; return false; }
+            rm(dir);
+            p.fresh += t1 - t0;
         }
-        // a small JPEG of it beside (the page shows that one, not the 1 MB PNG): KairoFrame's ffmpeg, else ours
-        const std::string kf_dir = kf.substr(0, kf.find_last_of("\\/"));
-        std::string ff = kf_dir + platform::native("/ffmpeg/ffmpeg");
-#ifdef _WIN32
-        ff += ".exe";
-#endif
-        if (!platform::exists(ff)) ff = find_tools().ffmpeg;
-        if (!ff.empty())
-            platform::run({ff, "-hide_banner", "-loglevel", "error", "-y", "-i", poster, "-vf", "scale=540:-2", "-pix_fmt", "yuvj420p", "-q:v", "4",
-                           poster.substr(0, poster.find_last_of('.')) + ".jpg"}, got, 60 * 1000, err);
+        p.part++;
+        p.made = t1;
+        if (progress) progress(p);
+    }
+
+    // the sound needs to know how many photos each stop has
+    p.sound = true;
+    if (progress) progress(p);
+    {
+        Value list = Value::array();
+        for (auto& x : data["stops"].items()) { Value s = x; if (film.photos) s.set("photos", s["picks"]); list.push(s); }
+        data.set("stops", list);
+    }
+    const bool sound = !film.music.empty() || film.sounds;
+    const std::string wav = work + sep + "sound.wav", list = work + sep + "parts.txt";
+    if (!write_text(list, parts, error)) return false;
+    if (sound && !mix_sound(lib, data, film, ff, wav, stop, error)) return false;
+    std::vector<std::string> cmd = {ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", list};
+    if (sound) for (const char* a : {"-i", wav.c_str(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"}) cmd.push_back(a);
+    for (const char* a : {"-c:v", "copy", "-movflags", "+faststart", out.c_str()}) cmd.push_back(a);
+    error.clear();
+    if (!platform::run(cmd, got, 60 * 60 * 1000, error, stop)) { error = stopped() ? "stopped" : "the film's parts could not be joined: " + error; platform::remove_file(out); return false; }
+    platform::remove_file(wav);
+    if (!poster.empty() && platform::exists(work + sep + "last.png")) {
+        std::error_code ec;
+        fs::copy_file(path_of(work + sep + "last.png"), path_of(poster), fs::copy_options::overwrite_existing, ec);
+        // a small JPEG of it beside (the page shows that one, not the 1 MB PNG)
+        std::string e;
+        platform::run({ff, "-hide_banner", "-loglevel", "error", "-y", "-i", poster, "-vf", "scale=540:-2", "-pix_fmt", "yuvj420p", "-q:v", "4", poster.substr(0, poster.find_last_of('.')) + ".jpg"}, got, 60 * 1000, e);
     }
     return true;
 }

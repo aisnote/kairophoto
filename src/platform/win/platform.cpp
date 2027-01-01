@@ -300,7 +300,7 @@ static std::wstring quote_arg(const std::wstring& a) {
     return q + L"\"";
 }
 
-bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error) {
+bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms, std::string& error, const std::atomic<bool>* stop) {
     out.clear();
     std::wstring cmd;
     for (auto& a : args) cmd += (cmd.empty() ? L"" : L" ") + quote_arg(widen(a));
@@ -314,22 +314,38 @@ bool run(const std::vector<std::string>& args, std::string& out, int timeout_ms,
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = nul; si.hStdOutput = wr; si.hStdError = nul;
     PROCESS_INFORMATION pi{};
-    const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    HANDLE job = nullptr;
+    if (stop) {                                 // the program and all it starts: one job, ended when its handle closes
+        job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    }
+    const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | (job ? CREATE_SUSPENDED : 0), nullptr, nullptr, &si, &pi);
+    if (started && job) { AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); }
     CloseHandle(wr);
     CloseHandle(nul);
-    if (!started) { error = "cannot start " + args[0] + ": " + last_error(); CloseHandle(rd); return false; }
+    if (!started) { error = "cannot start " + args[0] + ": " + last_error(); CloseHandle(rd); if (job) CloseHandle(job); return false; }
     std::thread reader([&] {
         char buf[1 << 16];
         DWORD got;
         while (ReadFile(rd, buf, sizeof buf, &got, nullptr) && got) out.append(buf, got);
     });
-    const DWORD w = WaitForSingleObject(pi.hProcess, timeout_ms > 0 ? DWORD(timeout_ms) : INFINITE);
-    if (w == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 1);
+    DWORD w = WAIT_TIMEOUT;
+    bool ended = false;
+    if (!stop) w = WaitForSingleObject(pi.hProcess, timeout_ms > 0 ? DWORD(timeout_ms) : INFINITE);
+    else for (ULONGLONG t0 = GetTickCount64(); (w = WaitForSingleObject(pi.hProcess, 200)) == WAIT_TIMEOUT;) {
+        if ((ended = stop->load())) break;
+        if (timeout_ms > 0 && GetTickCount64() - t0 > ULONGLONG(timeout_ms)) break;
+    }
+    if (w == WAIT_TIMEOUT) { if (job) TerminateJobObject(job, 1); TerminateProcess(pi.hProcess, 1); }
     WaitForSingleObject(pi.hProcess, INFINITE);
     reader.join();
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(rd);
+    if (job) CloseHandle(job);
+    if (ended) { error = "stopped"; return false; }
     if (w == WAIT_TIMEOUT) { error = args[0] + " took longer than " + std::to_string(timeout_ms / 1000) + " s"; return false; }
     if (code != 0) { error = args[0] + " failed (exit code " + std::to_string(code) + ")"; return false; }
     return true;

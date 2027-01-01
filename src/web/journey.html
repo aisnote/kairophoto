@@ -57,6 +57,7 @@
   "use strict";
   const J = window.KP_JOURNEY, WORLD = window.KP_WORLD, M = WORLD.w;
   const W = J.width, H = J.height, EN = J.lang === "en", T = (zh, en) => KL.t(J.lang, zh, en);
+  const T0 = J.t0 || 0;                                            // a part of the film (make_film): where it begins
   const $ = id => document.getElementById(id);
   const NS = "http://www.w3.org/2000/svg";
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -334,11 +335,11 @@
   let isReady = false;
   ready.then(() => { isReady = true; });
   window.addEventListener("hf-seek", e => {
-    const t = e.detail.time;
+    const t = e.detail.time + T0;
     if (isReady) draw(t);
     else e.detail.waitUntil(ready.then(() => draw(t)));
   });
-  draw(0);
+  draw(T0);
 })();
 </script>
 </body>

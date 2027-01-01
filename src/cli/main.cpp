@@ -3,6 +3,7 @@
 // Every command takes --json and then prints one JSON document on stdout (for scripts and coding agents).
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <map>
 #include <set>
@@ -297,7 +298,7 @@ int cmd_events(int argc, char** argv) {
 // the journey film: the stops of the last years; with --video, rendered by KairoFrame
 int cmd_journey(int argc, char** argv) {
     Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video", "music", "photo-seconds"},
-                   {"show-home", "with-people", "no-photos", "no-brand", "no-sounds"});
+                   {"all", "show-home", "with-people", "no-photos", "no-brand", "no-sounds"});
     Library lib = open_library(a);
     if (a.get("music") == "list") {                    // the music that comes with kairophoto
         const Value list = journey_music(lib);
@@ -311,7 +312,8 @@ int cmd_journey(int argc, char** argv) {
     o.from = a.get("from");
     o.to = a.get("to");
     if (!o.to.empty() && o.from.empty()) throw Usage("--to needs --from");
-    o.min_photos = int(std::max<int64_t>(1, a.num("min", 10)));
+    o.all = a.has("all");
+    o.min_photos = int(std::max<int64_t>(1, a.num("min", o.all ? 1 : 10)));
     o.max_stops = int(std::clamp<int64_t>(a.num("max", 0), 0, 60));
     o.hide_home = !a.has("show-home");
     o.no_people = !a.has("with-people");
@@ -350,19 +352,29 @@ int cmd_journey(int argc, char** argv) {
     const std::string dir = a.has("project") ? platform::absolute(a.get("project"))
                                               : lib.data() + sep + "journey" + sep + "film-" + j["from"].str() + "-" + j["to"].str();
     std::string err;
-    const double seconds = write_journey_project(lib, j, film, find_tools(), dir, err);
-    if (seconds < 0) throw std::runtime_error(err);
-    j.set("project", dir);
-    j.set("seconds", seconds);
+    double seconds = 0;
+    if (a.has("project") || !a.has("video")) {
+        seconds = write_journey_project(lib, j, film, find_tools(), dir, err);
+        if (seconds < 0) throw std::runtime_error(err);
+        j.set("project", dir);
+    }
     if (a.has("video")) {
         const std::string out = platform::absolute(a.get("video"));
         const std::string poster = out.substr(0, out.find_last_of('.')) + ".png";
-        if (!render_journey(dir, out, poster, seconds, err)) throw std::runtime_error(err);
+        const std::string work = out.substr(0, out.find_last_of('.')) + "-parts";
+        platform::on_interrupt([] { g_stop = true; std::fprintf(stderr, "\nstopping\n"); });
+        const bool ok = make_film(lib, j, film, find_tools(), work, out, poster, [](const FilmProgress& p) {
+            if (p.sound) std::fprintf(stderr, "\rthe sound                                    \n");
+            else std::fprintf(stderr, "\rrendering: part %d of %d   ", p.part, p.parts);
+        }, &g_stop, seconds, err);
+        std::error_code ec;
+        std::filesystem::remove_all(std::filesystem::path(std::u8string(work.begin(), work.end())), ec);
+        if (!ok) throw std::runtime_error(err);
         j.set("video", out);
         j.set("poster", poster);
-        if (!err.empty()) j.set("warning", err);
         t += "the film: " + out + " (" + std::to_string(int(seconds)) + " s), its picture: " + poster + "\n";
     } else t += "the project: " + dir + " (kairoframe render " + dir + " makes the film)\n";
+    j.set("seconds", seconds);
     emit(j, t);
     return 0;
 }
@@ -777,7 +789,7 @@ const Command kCommands[] = {
      "  --caption: the line under \"Happy New Year\" (without it: one that suits what the photo shows); --no-place: without the town and the month\n"
      "  --prepare: makes no poster; a reduced copy of the photo without metadata, and its time and place, to write a caption from"},
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
-     "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
+     "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--all] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|tw|ja|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
      "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
