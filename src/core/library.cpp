@@ -278,7 +278,9 @@ Value Library::search(const std::vector<float>& q, const Value& filter, int limi
     std::vector<std::pair<float, int64_t>> scored;
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (embs_gen_ != emb_gen_) {
+        auto dv = db_->prepare("PRAGMA data_version");
+        const int64_t seen = dv.step() ? dv.i64(0) : 0;
+        if (embs_gen_ != emb_gen_ || embs_seen_ != seen) {
             embs_.clear();
             auto s = db_->prepare("SELECT id, emb FROM files WHERE status='ok' AND emb IS NOT NULL");
             while (s.step()) {
@@ -291,6 +293,7 @@ Value Library::search(const std::vector<float>& q, const Value& filter, int limi
                 embs_.push_back(std::move(e));
             }
             embs_gen_ = emb_gen_;
+            embs_seen_ = seen;
         }
         // the query in the same 8-bit form; the dot product then in integers
         float qmax = 1e-9f;

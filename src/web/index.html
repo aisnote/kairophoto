@@ -15,7 +15,8 @@ header { flex:none; z-index:5; background:var(--bg); border-bottom:1px solid var
 #scroller { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
 header .top { flex-wrap:nowrap; }
 #current { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:60vw; cursor:default; }
-#ftoggle { white-space:nowrap; }
+#ftoggle, #scan { white-space:nowrap; flex:none; }
+#current { min-width:0; }
 #filters { padding-top:6px; }
 #filters.closed { display:none; }
 #filters .row + .row { margin-top:6px; }
@@ -102,15 +103,15 @@ main { padding:12px 16px 60px; }
 #crumb { display:none; margin-top:8px; color:var(--dim); }
 #crumb.show { display:flex; }
 /* a clean-up running in the server: on every view, at the top */
-#jobrow { display:none; margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--panel); border:1px solid var(--line); gap:10px; flex-wrap:nowrap; }
-#jobrow.show { display:flex; }
-#jobrow .jobtext { flex:1; min-width:0; font-size:13px; color:var(--dim); }
-#jobrow .jobtext b { color:var(--text); font-weight:600; }
-#jobrow .jobbar { display:none; }
-#jobrow button { flex:none; padding:6px 14px; }
-#jobrow { position:relative; overflow:hidden; }
-#jobrow .jobbar { display:block; position:absolute; left:0; right:0; bottom:0; height:3px; background:transparent; }
-#jobrow .jobbar i { display:block; height:100%; background:var(--acc); }
+:is(#jobrow,#scanrow) { display:none; margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--panel); border:1px solid var(--line); gap:10px; flex-wrap:nowrap; }
+:is(#jobrow,#scanrow).show { display:flex; }
+:is(#jobrow,#scanrow) .jobtext { flex:1; min-width:0; font-size:13px; color:var(--dim); }
+:is(#jobrow,#scanrow) .jobtext b { color:var(--text); font-weight:600; }
+:is(#jobrow,#scanrow) .jobbar { display:none; }
+:is(#jobrow,#scanrow) button { flex:none; padding:6px 14px; }
+:is(#jobrow,#scanrow) { position:relative; overflow:hidden; }
+:is(#jobrow,#scanrow) .jobbar { display:block; position:absolute; left:0; right:0; bottom:0; height:3px; background:transparent; }
+:is(#jobrow,#scanrow) .jobbar i { display:block; height:100%; background:var(--acc); }
 #side a { color:var(--acc); text-decoration:none; }
 #ask { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:30; padding:16px; }
 #ask.on { display:flex; }
@@ -210,6 +211,9 @@ select { max-width:100%; }
 
 /* phones: the details panel opens over the picture on demand; a bar at the bottom holds the actions */
 @media (max-width: 760px) {
+  header .top { gap:6px; }
+  header .top h1 { margin-right:4px; }
+  header .top button { padding-left:9px; padding-right:9px; }
   #view { background:#000; }
   #side { display:none; position:absolute; left:0; right:0; bottom:calc(56px + env(safe-area-inset-bottom)); width:auto; max-height:60vh; border-left:0; border-top:1px solid var(--line); z-index:2; }
   #side.show { display:block; }
@@ -231,6 +235,7 @@ select { max-width:100%; }
   <div class="row top">
     <h1>KairoPhoto</h1><span class="chip on" id="current"></span>
     <span style="flex:1"></span>
+    <button id="scan" title="查找新增和改动的照片">扫描</button>
     <button id="ftoggle">筛选 ▾</button>
   </div>
   <div id="filters">
@@ -245,6 +250,7 @@ select { max-width:100%; }
   </div>
   <div class="row" id="crumb"></div>
   <div class="row" id="jobrow"></div>
+  <div class="row" id="scanrow"></div>
   <div class="row" id="bar">
     <span id="selinfo"></span>
     <button id="selall">全选已加载</button>
@@ -350,7 +356,7 @@ function toast(t) { const e = $("toast"); e.textContent = t; e.style.display = "
 async function api(path, body) {
   const r = await fetch(path, body ? { method:"POST", headers:{"Content-Type":"application/json","X-KairoPhoto":"1"}, body:JSON.stringify(body) } : {});
   const j = await r.json();
-  if (!r.ok || j.error) throw new Error(j.error || r.status);
+  if (!r.ok) throw new Error(j.error || r.status);      // an "error" in a good answer is part of it: a job's, an unreadable file's
   return j;
 }
 
@@ -942,7 +948,7 @@ const phone = matchMedia("(max-width: 760px)");
   $("fs").title = "Drag to scroll fast";
   $("asknevert").textContent = "Don't ask again"; $("askno").textContent = "Cancel"; $("askok").textContent = "OK";
   $("trashaskt").textContent = "Ask before moving to trash";
-  $("srclink").textContent = "Source · AGPL";
+  $("srclink").textContent = "Source · AGPL"; $("scan").textContent = "Scan"; $("scan").title = "Look for new and changed photos";
 })();
 // "move to trash" asks first unless the person ticked "don't ask again" (kept on this device); the filters panel
 // shows a box to turn the question back on once it is off
@@ -1299,6 +1305,57 @@ function startEmpty(all, p) {
   startJob({ kind:"empty", all });
 }
 pollJob();
+
+// ------------------------------------------------------------------------------------------------ looking for new photos
+// The server scans by itself (/api/scan): the page starts it, asks how it goes, and says what was found. The list stays as
+// it is until the person asks for the new one.
+let scanTimer = 0, scanSeen = false;
+const scanBar = (html, pct) => { $("scanrow").innerHTML = html + (pct === undefined ? "" : `<div class="jobbar"><i style="width:${pct}%"></i></div>`); $("scanrow").classList.toggle("show", !!html); };
+function scanDone(s) {
+  const found = s.photos + s.videos;
+  const text = s.error ? (s.absent.length ? "" : T("扫描没有完成：", "The scan did not finish: ") + (/^no folder was scanned/.test(s.error) ? T("还没有扫描过任何目录。请先运行：kairophoto scan <目录>", "no folder was scanned yet. First run: kairophoto scan <folder>") : s.error))
+    : (s.stopped ? T("扫描已停止，做完的都保留了。", "Scan stopped; what was done is kept. ") : "") +
+      (found ? T(`新增或改动：${s.photos} 张照片、${s.videos} 个视频`, `New or changed: ${s.photos} photos, ${s.videos} videos`) +
+               (s.reused ? T(`，其中 ${s.reused} 个和已有的完全相同`, `; ${s.reused} are exact copies of ones already here`) : "") +
+               (s.errors ? T(`，${s.errors} 个读不了`, `; ${s.errors} could not be read`) : "")
+             : s.stopped ? "" : T("没有新照片。", "No new photos."));
+  const off = s.absent.length ? T(`这些目录现在打不开，没有扫描：${s.absent.join("、")}`, `Not there now, so not scanned: ${s.absent.join(", ")}`) : "";
+  scanBar(`<div class="jobtext"><b>${s.error ? T("扫描", "Scan") : T("扫描完成", "Scan finished")}</b><br>${esc([text, off].filter(Boolean).join(" "))}</div>` +
+    `<button id="scanok"${found ? ' class="primary"' : ""}>${found ? T("刷新列表", "Show them") : T("知道了", "OK")}</button>`);
+  $("scanok").onclick = async () => {
+    try { localStorage.setItem("kp.scan", s.finished_ms); } catch (e) {}
+    scanBar("");
+    if (found) { await loadStats(); await reload(); }
+  };
+}
+function showScan(s) {
+  clearTimeout(scanTimer);
+  $("scan").disabled = s.running;
+  if (s.running) {
+    scanSeen = true;
+    const n = { analysing:T(`正在分析 ${s.done} / ${s.todo}`, `Analysing ${s.done} / ${s.todo}`), ai:T(`AI 正在看照片 ${s.done} / ${s.todo}`, `The AI is looking: ${s.done} / ${s.todo}`), faces:T(`AI 正在认人 ${s.done} / ${s.todo}`, `Sorting people: ${s.done} / ${s.todo}`), sorting:T("正在整理…", "Sorting…") }[s.stage]
+      || T(`正在查看文件夹，已看 ${s.listed} 个文件`, `Listing the folders: ${s.listed} files`);
+    scanBar(`<div class="jobtext"><b>${T("正在扫描新照片", "Looking for new photos")}</b><br>${n}</div><button id="scanstop"${s.asked ? " disabled" : ""}>${s.asked ? T("停止中…", "Stopping…") : T("停止", "Stop")}</button>`,
+      s.todo && s.stage !== "listing" ? Math.min(100, Math.floor(s.done * 100 / s.todo)) : 0);
+    $("scanstop").onclick = async () => { try { await api("/api/scan/stop", {}); } catch (e) {} s.asked = true; showScan(s); };
+    scanTimer = setTimeout(() => pollScan(s.asked), 1500);
+    return;
+  }
+  // ended while this page was open, or since it was last open and not seen yet
+  let seen = 0; try { seen = +localStorage.getItem("kp.scan") || 0; } catch (e) {}
+  if (s.finished_ms && (scanSeen || (s.finished_ms > seen && Date.now() - s.finished_ms < 6 * 3600 * 1000))) scanDone(s);
+  if (scanSeen) loadStats();
+  scanSeen = false;
+}
+async function pollScan(asked) {
+  try { const s = await api("/api/scan"); if (asked) s.asked = true; showScan(s); } catch (e) { clearTimeout(scanTimer); scanTimer = setTimeout(pollScan, 5000); }
+}
+$("scan").onclick = async () => {
+  if (jobRunning()) { toast(T("后台正在进行，见页面顶部", "Running in the background: see the top of the page")); return; }
+  $("scan").disabled = true;
+  try { scanSeen = true; showScan(await api("/api/scan", {})); } catch (e) { scanSeen = false; $("scan").disabled = false; toast(T("没能开始：", "Could not start: ") + e.message); }
+};
+pollScan();
 
 // ------------------------------------------------------------------------------------------------ a person
 async function personCrumb() {

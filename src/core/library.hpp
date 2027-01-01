@@ -228,7 +228,7 @@ class Library {
     // the embeddings, kept in memory for search: rebuilt when emb_gen_ changes (every save)
     struct Emb { int64_t id; float scale; std::vector<int8_t> v; };
     std::vector<Emb> embs_;
-    int64_t emb_gen_ = 1, embs_gen_ = 0;
+    int64_t emb_gen_ = 1, embs_gen_ = 0, embs_seen_ = -1;      // embs_seen_: SQLite's data_version then: another connection (a scan) wrote since
     std::string data_;
     std::unique_ptr<Db> db_;
     std::mutex mu_;

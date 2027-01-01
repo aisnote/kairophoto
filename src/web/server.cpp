@@ -15,6 +15,7 @@
 #include "core/places.hpp"
 #include "core/lang.hpp"
 #include "core/poster.hpp"
+#include "core/scan.hpp"
 #include "core/wishes.hpp"
 #include "platform/platform.hpp"
 
@@ -119,6 +120,68 @@ struct CleanupJob {
     }
 };
 
+// A scan started on the page (one at a time): the folders scanned before, then the AI, as "kairophoto scan" does. It has the
+// catalogue open a second time, so that the page goes on answering meanwhile.
+struct ScanJob {
+    std::mutex mu;
+    std::thread th;
+    std::atomic<bool> stop{false};
+    bool running = false, stopped = false;
+    std::string stage, error;                 // stage: listing, analysing, sorting, ai, faces
+    int64_t started_ms = 0, finished_ms = 0, listed = 0, todo = 0, done = 0;
+    int64_t photos = 0, videos = 0, reused = 0, errors = 0, missing = 0;
+    Value absent = Value::array();            // folders that are not there now (a disk not connected): left alone
+
+    void reset() {                            // mu held
+        running = true; stopped = false; stop = false; stage = "listing"; error.clear();
+        started_ms = platform::now_ms(); finished_ms = listed = todo = done = photos = videos = reused = errors = missing = 0;
+        absent = Value::array();
+    }
+    Value json_unlocked() const {
+        return Value::object({{"running", running}, {"stopped", stopped}, {"stage", stage}, {"error", error}, {"started_ms", started_ms}, {"finished_ms", finished_ms},
+                              {"listed", listed}, {"todo", todo}, {"done", done}, {"photos", photos}, {"videos", videos}, {"reused", reused}, {"errors", errors},
+                              {"missing", missing}, {"absent", absent}});
+    }
+    Value json() { std::lock_guard<std::mutex> l(mu); return json_unlocked(); }
+    void run(const std::string& data) {
+        std::string why;
+        bool cut = false;
+        try {
+            Library lib(data);
+            ScanOptions o;
+            o.stop = &stop;
+            o.threads = std::max(1, int(std::thread::hardware_concurrency()) - 2);       // the page stays quick
+            for (auto& r : lib.roots()) {
+                if (platform::is_dir(r.second)) { o.roots.push_back(r.second); continue; }
+                std::lock_guard<std::mutex> l(mu);
+                absent.push(r.second);
+            }
+            if (o.roots.empty()) throw std::runtime_error(absent.size() ? "no folder to scan is there now" : "no folder was scanned yet: kairophoto scan <folder>");
+            const ScanReport r = scan(lib, o, [&](const ScanProgress& p) {
+                std::lock_guard<std::mutex> l(mu);
+                stage = p.walking ? "listing" : p.done < p.todo ? "analysing" : "sorting";
+                listed = p.listed; todo = p.todo; done = p.done;
+            });
+            cut = r.stopped;
+            { std::lock_guard<std::mutex> l(mu); listed = r.listed; photos = r.photos; videos = r.videos; reused = r.reused; errors = r.errors; missing = r.missing; stage = "sorting"; todo = done = 0; }
+            if (!cut) {
+                AiOptions ao;
+                ao.stop = &stop;
+                ao.threads = o.threads;
+                const AiReport ar = ai_pass(lib, ao, [&](const AiProgress& p) {
+                    std::lock_guard<std::mutex> l(mu);
+                    stage = p.faces ? "faces" : "ai"; todo = p.todo; done = p.done;
+                });
+                cut = ar.stopped;
+            }
+            if (!cut) lib.make_tinies(&stop);
+        } catch (const std::exception& e) { why = e.what(); }
+        std::lock_guard<std::mutex> l(mu);
+        error = why; stopped = cut; running = false; stage.clear();
+        finished_ms = platform::now_ms();
+    }
+};
+
 // The journey film being made (one at a time): the project written, then KairoFrame renders it (a minute or two).
 struct FilmJob {
     std::mutex mu;
@@ -143,6 +206,7 @@ struct FilmJob {
 
 int serve(Library& lib, const ServeOptions& opt) {
     CleanupJob job;
+    ScanJob scanning;
     FilmJob film;
     std::string token = lib.setting("web_token");
     if (token.empty()) { token = platform::random_token(16); lib.set_setting("web_token", token); }
@@ -321,6 +385,7 @@ int serve(Library& lib, const ServeOptions& opt) {
             const bool all = b["all"].boolean();
             std::lock_guard<std::mutex> l(job.mu);
             if (job.running) { send_json(res, Value::object({{"error", "a clean-up is already running"}}), 409); return; }
+            if (scanning.json()["running"].boolean()) { send_json(res, Value::object({{"error", "a scan is running"}}), 409); return; }
             // what there is to do, from the catalogue (quick): the job's total
             const Value plan = kind == "copies" ? lib.trash_copies(true, 0, 0) : lib.empty_trash(all, true, 0, 0);
             if (job.th.joinable()) job.th.join();
@@ -330,6 +395,26 @@ int serve(Library& lib, const ServeOptions& opt) {
             job.th = std::thread([&lib, &job = job] { job.run(lib); });
             send_json(res, job.json_unlocked());
         } catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    // Looking for new photos: POST /api/scan starts a scan of the folders scanned before, then the AI (409 while one, or a
+    // clean-up, runs); GET /api/scan: how it goes; POST /api/scan/stop: it stops, what is done is kept.
+    svr.Get("/api/scan", [&](const httplib::Request&, httplib::Response& res) { send_json(res, scanning.json()); });
+    svr.Post("/api/scan/stop", [&](const httplib::Request&, httplib::Response& res) {
+        scanning.stop = true;
+        send_json(res, scanning.json());
+    });
+    svr.Post("/api/scan", [&](const httplib::Request&, httplib::Response& res) {
+        if (job.json()["running"].boolean()) { send_json(res, Value::object({{"error", "a clean-up is running"}}), 409); return; }
+        std::lock_guard<std::mutex> l(scanning.mu);
+        if (scanning.running) { send_json(res, scanning.json_unlocked()); return; }          // started on another device: followed here too
+        if (scanning.th.joinable()) scanning.th.join();
+        scanning.reset();
+        scanning.th = std::thread([&scanning, data = lib.data(), &lib] {
+            scanning.run(data);
+            const Value r = scanning.json();
+            if (!r["error"].str().empty()) lib.log("web", "/api/scan", r["error"].str());
+        });
+        send_json(res, scanning.json_unlocked());
     });
     // the counts before starting (dry_run), and the same work in steps called by the caller (after, next):
     // {dry_run, after[, all]}
@@ -557,6 +642,8 @@ int serve(Library& lib, const ServeOptions& opt) {
     std::fflush(stdout);
     const bool listened = svr.listen(opt.host, opt.port);
     stop_tinies = true;
+    scanning.stop = true;
+    if (scanning.th.joinable()) scanning.th.join();
     tinies.join();
     job.stop = true;
     if (job.th.joinable()) job.th.join();
