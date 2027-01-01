@@ -52,6 +52,16 @@ add_custom_command(
   OUTPUT "${GEN}/poster_frames_html.cpp"
   COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/poster_frames.html -DOUT=${GEN}/poster_frames_html.cpp -DVAR=kPosterFramesHtml -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
   DEPENDS src/web/poster_frames.html cmake/embed.cmake)
+# the languages: Traditional Chinese (made by tools/make_lang.js), Japanese, and what uses them
+foreach(L lang lang_ja lang_tw)
+  string(REPLACE "lang_ja" "LangJa" V "${L}")
+  string(REPLACE "lang_tw" "LangTw" V "${V}")
+  string(REPLACE "lang" "Lang" V "${V}")
+  add_custom_command(
+    OUTPUT "${GEN}/${L}_js.cpp"
+    COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/${L}.js -DOUT=${GEN}/${L}_js.cpp -DVAR=k${V}Js -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS src/web/${L}.js cmake/embed.cmake)
+endforeach()
 # the small posters: their templates (for the web page and for KairoFrame) and KairoFrame's page
 add_custom_command(
   OUTPUT "${GEN}/card_js.cpp"
@@ -147,7 +157,7 @@ elseif(KP_RPATH)
   set(CMAKE_BUILD_RPATH ${KP_RPATH})
 endif()
 
-add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
+add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp src/core/lines_ja.cpp src/core/lang.cpp "${GEN}/lang_js.cpp" "${GEN}/lang_ja_js.cpp" "${GEN}/lang_tw_js.cpp" "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
 target_link_libraries(kairophoto PRIVATE kpcore)
 target_compile_options(kairophoto PRIVATE -Wall -Wextra -Wno-unused-parameter)
 if(WIN32)

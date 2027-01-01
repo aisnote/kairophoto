@@ -16,7 +16,7 @@ constexpr PosterTemplate kPosterTemplates[] = {{"night", "夜空", "Night"}, {"r
 
 struct PosterOptions {
     std::string tmpl = "night";  // one of kPosterTemplates
-    std::string lang = "zh";     // zh | en: the words the poster adds itself
+    std::string lang = "zh";     // zh | tw (Traditional Chinese) | ja | en: the words the poster adds itself
     std::string caption;         // "": a line that suits the photo (wishes.hpp)
     int year = 0;                // 0: the coming year from July on, else this one
     bool place = true;           // the town and the month, small
@@ -39,7 +39,7 @@ std::vector<CardTemplate> card_templates();     // read from card.js
 
 struct CardOptions {
     std::string tmpl = "auto";   // one of card_templates; auto: the best suited
-    std::string lang = "zh";     // zh | en
+    std::string lang = "zh";     // zh | tw | ja | en
     std::string caption;         // "": a line that suits the photo
     bool place = true;           // the place and the date; without them, templates that need them have gaps
 };

@@ -91,9 +91,11 @@ models/music (the journey film's music), all CC0 1.0 (public domain dedication),
   "Chill Out Theme", "Balance" (https://opengameart.org/content/the-road-we-use-to-travel-when-we-were-kids, /chill-out-theme,
   /balance-0); aria.ogg: J. S. Bach, Goldberg Variations, Aria da capo, played by Kimiko Ishizaka (Open Goldberg
   Variations, https://commons.wikimedia.org/wiki/File:Kimiko_Ishizaka_-_32_-_Aria_da_Capo_Fine.ogg). Re-encoded to Ogg Vorbis.
-models/fonts (the small posters' fonts), all under the SIL Open Font License 1.1, whose texts are beside them: Noto Serif SC,
+models/fonts (the posters' and the film's fonts), all under the SIL Open Font License 1.1, whose texts are beside them: Noto Serif SC,
   Noto Sans SC, Ma Shan Zheng, Zhi Mang Xing, ZCOOL XiaoWei, Long Cang, LXGW WenKai Lite, Bodoni Moda, Cormorant Garamond,
-  Archivo, Anton, JetBrains Mono, Caveat. Cut to the characters needed, converted to WOFF2 and renamed by tools/make_fonts.py.
+  Archivo, Anton, JetBrains Mono, Caveat; for Traditional Chinese Noto Serif TC, Noto Sans TC, LXGW WenKai TC, Cactus
+  Classical Serif, Iansui; for Japanese Noto Serif JP, Noto Sans JP, Klee One, Yuji Boku, Yuji Syuku, Zen Antique, Yomogi. Cut to the characters needed, converted to WOFF2 and renamed by tools/make_fonts.py.
+The page's Traditional Chinese is made with OpenCC's tables (Apache-2.0, https://github.com/BYVoid/OpenCC).
 models/sounds: whoosh.ogg and pop.ogg from Kenney's Interface Sounds (https://kenney.nl/assets/interface-sounds), CC0 1.0.
 models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
   https://www.naturalearthdata.com/), made by tools/make_world.py.

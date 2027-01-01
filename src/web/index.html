@@ -120,6 +120,8 @@ main { padding:12px 16px 60px; }
 #ask input { width:18px; height:18px; }
 #ask .btns { display:flex; justify-content:flex-end; gap:10px; margin-top:16px; }
 #ask .btns button { padding:6px 16px; }
+select { max-width:100%; }
+#srclink { color:var(--dim); }
 #poster { position:fixed; inset:0; background:rgba(0,0,0,.82); display:none; z-index:25; overflow:auto; padding:16px; }
 #poster.on { display:block; }
 #poster .box { max-width:460px; margin:0 auto; }
@@ -232,7 +234,7 @@ main { padding:12px 16px 60px; }
     <button id="ftoggle">筛选 ▾</button>
   </div>
   <div id="filters">
-  <div class="row"><span id="summary"></span><span style="flex:1"></span><a id="srclink" href="https://github.com/aisnote/kairophoto" target="_blank" rel="noopener" class="dim" style="font-size:13px" title="KairoPhoto: GNU AGPL-3.0">源代码 · AGPL</a><label id="trashaskl" style="display:none;align-items:center;gap:6px;color:var(--dim)"><input type="checkbox" id="trashask"><span id="trashaskt">移到回收站前先问</span></label><select id="lang" title="语言 / Language"><option value="zh">中文</option><option value="en">English</option></select></div>
+  <div class="row"><span id="summary"></span><span style="flex:1"></span><a id="srclink" href="https://github.com/aisnote/kairophoto" target="_blank" rel="noopener" class="dim" style="font-size:13px" title="KairoPhoto: GNU AGPL-3.0">源代码 · AGPL</a><label id="trashaskl" style="display:none;align-items:center;gap:6px;color:var(--dim)"><input type="checkbox" id="trashask"><span id="trashaskt">移到回收站前先问</span></label><select id="lang" title="语言 / Language"><option value="zh">简体中文</option><option value="tw">繁體中文</option><option value="ja">日本語</option><option value="en">English</option></select></div>
   <div class="row">
     <select id="month"><option value="">全部时间</option></select>
     <select id="qmode" title="搜索方式"><option value="text">按画面</option><option value="path">按文件名</option></select>
@@ -281,18 +283,23 @@ main { padding:12px 16px 60px; }
   <label><input type="checkbox" id="asknever"><span id="asknevert">以后不再提醒</span></label>
   <div class="btns"><button id="askno">取消</button><button id="askok" class="primary">确定</button></div></div></div>
 <div id="fs" title="拖动快速滚动"><svg viewBox="0 0 16 26"><path d="M3 9.5 8 4.5 13 9.5M3 16.5 8 21.5 13 16.5"/></svg></div><div id="fslabel"></div><div id="fsyears"></div><div id="fsrange"></div>
+<script src="/lang.js"></script>
 <script>
 "use strict";
-// the language: the one chosen on the page (kept), else the browser's (Chinese or English)
+// the language: the one chosen on the page (kept), else the browser's. zh, tw (Traditional Chinese), ja, en
 const LANG = (() => {
   let l = null;
   try { l = localStorage.getItem("kp.lang"); } catch (e) {}
-  if (l !== "zh" && l !== "en") l = /^zh/i.test(navigator.language || "") ? "zh" : "en";
+  const b = navigator.language || "";
+  if (!["zh", "tw", "ja", "en"].includes(l)) l = /^zh\b.*(tw|hk|mo|hant)/i.test(b) ? "tw" : /^zh/i.test(b) ? "zh" : /^ja/i.test(b) ? "ja" : "en";
   return l;
 })();
 const EN = LANG === "en";
-const T = (zh, en) => EN ? en : zh;
-document.documentElement.lang = EN ? "en" : "zh-CN";
+const T = (zh, en) => KL.t(LANG, zh, en);             // the other two languages by the Chinese text: lang.js
+const placeName = (zh, en) => KL.place(LANG, zh, en), placeKey = (zh, en) => EN || LANG === "ja" ? en || zh : zh;   // shown; in links (the catalogue's own)
+const placeShown = new Map();                         // a link's place -> as it was shown
+document.documentElement.lang = KL.html[LANG];
+const asked = s => LANG === "tw" ? KL.simple(s) : s;   // a search by description: the model reads simplified Chinese best
 const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const VIEWS = [
   { key:"all", label:T("全部", "All"), f:{} },
@@ -323,8 +330,10 @@ const VIEWS = [
 ];
 const FLAG_CN = EN ? { screenshot:"screenshot", selfie:"selfie", blurry:"blurry", dark:"dark", overexposed:"overexposed", tiny:"small", short_video:"short video", no_date:"no date", no_camera:"not from a camera", people:"people", landscape:"landscape", document:"document", food:"food", pet:"pet" }
   : { screenshot:"截图", selfie:"自拍", blurry:"模糊", dark:"过暗", overexposed:"过曝", tiny:"小图", short_video:"短视频", no_date:"无拍摄时间", no_camera:"非相机图片", people:"人物", landscape:"风景", document:"文档", food:"美食", pet:"宠物" };
+if (!EN) for (const k in FLAG_CN) FLAG_CN[k] = T(FLAG_CN[k], "");
 const LABEL_CN = EN ? { people:"people", landscape:"landscape", document:"document", food:"food", pet:"pet", screen:"screen", object:"object", art:"drawing", place:"a place" }
   : { people:"人物", landscape:"风景", document:"文档", food:"美食", pet:"宠物", screen:"屏幕", object:"物品", art:"插画", place:"场所" };
+if (!EN) for (const k in LABEL_CN) LABEL_CN[k] = T(LABEL_CN[k], "");
 const PAGE = 300;
 let stats = null, view = VIEWS[0], items = [], total = 0, loading = false, done = false, sel = new Set(), cur = -1, groupsOffset = 0;
 // the flat lists (files by a filter, search results): virtual; pages of PAGE files fetched as they come into view
@@ -398,7 +407,7 @@ function emptyNote() {
 function searching() { return $("qmode").value === "text" && $("q").value.trim() && stats && stats.ai && stats.ai.available; }
 function query(offset, limit = PAGE) {
   if (searching()) {
-    const p = new URLSearchParams({ ...view.f, text:$("q").value.trim(), limit:PAGE });
+    const p = new URLSearchParams({ ...view.f, text:asked($("q").value.trim()), limit:PAGE });
     return "/api/search?" + p;
   }
   const p = new URLSearchParams({ ...view.f, limit, offset, sort:view.f.sort || $("sort").value });
@@ -829,7 +838,7 @@ async function more() {
       if (!$("content").querySelector(".events")) $("content").innerHTML = `<div class="events"></div>`;
       $("content").querySelector(".events").insertAdjacentHTML("beforeend", r.list.map(e => {
         const day = e.start.slice(0, 10), end = e.end.slice(0, 10) === day ? e.end.slice(11) : e.end;
-        const where = ((EN ? e.places_en : e.places) || e.places || []).slice(0, 3).join(T("、", ", "));
+        const where = (e.places || []).slice(0, 3).map((p, i) => placeName(p, (e.places_en || [])[i])).join(T("、", ", "));
         return `<div class="ev" data-ev="${e.event}"><img loading="lazy" src="/thumb/${e.cover}.webp" alt=""><div class="t"><div>${esc(where || T("未知地点", "Unknown place"))}</div>` +
           `<div>${esc(e.start)} – ${esc(end)} · ${[e.photos ? e.photos + T(" 张照片", " photos") : "", e.videos ? e.videos + T(" 个视频", " videos") : ""].filter(Boolean).join(" · ")}</div></div></div>`;
       }).join(""));
@@ -846,7 +855,7 @@ async function more() {
     } else if (view.places) {
       const r = await api("/api/places");
       $("content").innerHTML = `<div class="places">` + r.list.map(p =>
-        `<span class="chip" data-place="${esc(EN ? p.place_en : p.place)}" title="${esc(EN ? p.place : p.place_en)}">${esc(EN ? p.place_en : p.place)}<b>${p.count}</b></span>`).join("") + `</div>`;
+        `<span class="chip" data-place="${esc(placeKey(p.place, p.place_en))}" title="${esc(EN ? p.place : p.place_en)}">${esc(placeName(p.place, p.place_en))}<b>${p.count}</b></span>`).join("") + `</div>`;
       done = true;
       $("more").textContent = r.with_gps ? T(`${r.with_gps} 个文件带 GPS 位置`, `${r.with_gps} files with a GPS position`) +
         (r.unnamed ? T(`，${r.unnamed} 个还没有地名（缺少 models\\places.tsv）`, `, ${r.unnamed} without a place name yet (models\\places.tsv is missing)`) : "") : T("没有带 GPS 位置的文件", "No file has a GPS position");
@@ -885,7 +894,7 @@ $("content").addEventListener("click", e => {
   const pc = e.target.closest("[data-person]");
   if (pc) { location.hash = "person=" + pc.dataset.person; return; }
   const pl = e.target.closest("[data-place]");
-  if (pl) { location.hash = "place=" + encodeURIComponent(pl.dataset.place); return; }
+  if (pl) { placeShown.set(pl.dataset.place, pl.firstChild.data); location.hash = "place=" + encodeURIComponent(pl.dataset.place); return; }
   const del = e.target.closest("button[data-del]");
   if (del) { doTrash(del.dataset.del.split(",").map(Number)); return; }
   const t = e.target.closest(".tile"); if (!t) return;
@@ -907,7 +916,19 @@ const phone = matchMedia("(max-width: 760px)");
 (function staticTexts() {
   $("lang").value = LANG;
   $("lang").onchange = () => { try { localStorage.setItem("kp.lang", $("lang").value); } catch (e) {} location.reload(); };
-  if (!EN) return;
+  if (LANG === "zh") return;
+  if (!EN) {
+    // every fixed text of the page, by its Chinese
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, n => /^(SCRIPT|STYLE)$/.test(n.nodeName) || n.id === "lang" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    while (w.nextNode()) {
+      const n = w.currentNode;
+      if (n.nodeType === 3) { const s = n.data.trim(); if (/[\u3400-\u9fff]/.test(s)) n.data = n.data.replace(s, () => T(s, s)); }
+      else for (const a of ["title", "placeholder"]) { const s = n.getAttribute(a); if (s && /[\u3400-\u9fff]/.test(s)) n.setAttribute(a, T(s, s)); }
+    }
+    // the narrow bar on a phone
+    if (LANG === "ja") { $("vdl").querySelector("button").textContent = "保存"; $("vposter").textContent = "年賀"; }
+    return;
+  }
   $("month").options[0].text = "All dates";
   $("qmode").title = "Search by";
   $("qmode").options[0].text = "By content"; $("qmode").options[1].text = "By file name";
@@ -969,7 +990,7 @@ function viewFromHash() {
   if (h.has("q")) { $("q").value = h.get("q"); $("qmode").value = h.get("by") === "path" ? "path" : "text"; }   // #q=收据: a search, by description
   if (h.has("event")) return { key:"event", f:{ event:h.get("event"), sort:"oldest" }, crumb:T("一个事件里的照片和视频（按拍摄先后）", "The pictures of one event, oldest first"), back:"events", backLabel:T("事件", "Events") };
   if (h.has("person")) return { key:"person", f:{ person:h.get("person") }, person:+h.get("person"), crumb:"", back:"persons", backLabel:T("人物", "People") };
-  if (h.has("place")) return { key:"place", f:{ place:h.get("place") }, crumb:T("在 " + h.get("place") + " 拍的", "Taken in " + h.get("place")), back:"places", backLabel:T("地点", "Places") };
+  if (h.has("place")) return { key:"place", f:{ place:h.get("place") }, crumb:T(`在 ${placeShown.get(h.get("place")) || h.get("place")} 拍的`, `Taken in ${h.get("place")}`), back:"places", backLabel:T("地点", "Places") };
   return VIEWS.find(v => v.key === h.get("v")) || VIEWS[0];
 }
 $("selall").onclick = () => { items.forEach(f => f && sel.add(f.id)); refreshSel(); };
@@ -1032,7 +1053,7 @@ function whyLeft(e) {
     [/^not in the trash folder any more$/, "已经不在回收站目录里"],
     [/^could not be deleted.*$/, "删不掉（只读或正在使用？）"],
   ];
-  for (const [re, zh] of R) if (re.test(e)) return e.replace(re, zh);
+  for (const [re, zh] of R) if (re.test(e)) return e.replace(re, T(zh, ""));
   return e;
 }
 function leftList(skipped) {
@@ -1118,7 +1139,7 @@ function journeyPanel(a) {
   const fillMusic = r => {
     const m = $("jmusic");
     m.innerHTML = `<option value="">${T("无背景音乐", "No music")}</option>` +
-      r.music.map(x => `<option value="${esc(x.id)}">${esc(EN ? `${x.title_en} · ${x.mood_en}` : `${x.title} · ${x.mood}`)}</option>`).join("") +
+      r.music.map(x => `<option value="${esc(x.id)}">${esc(EN ? `${x.title_en} · ${x.mood_en}` : `${T(x.title, x.title_en)} · ${T(x.mood, x.mood_en)}`)}</option>`).join("") +
       (r.own ? `<option value="own">${T("我的：", "Mine: ")}${esc(decodeURIComponent(r.own))}</option>` : "") +
       `<option value="pick">${T("选择我自己的音乐…", "My own music…")}</option>`;
     let v = null;
@@ -1172,7 +1193,7 @@ function showFilm(r) {
     (j.home_hidden && j.homes && j.homes.length ? T("（常住地不出现在视频里）", " (where you live is left out)") : "") +
     (j.no_people ? (j.persons_checked ? T("（照片里不含人物）", " (no people in the photos)")
                                       : T("（只按人脸排除人物：缺少人物检测模型 models/person）", " (people left out by their faces only: no person model, models/person)")) : "") + " · " +
-    j.stops.map(s => `${s.start.slice(0, 7).replace("-", ".")} ${esc((EN ? s.place_en || s.place : s.place).split(EN ? ", " : " · ")[0])}`).join(" → ") + `</p>` : "";
+    j.stops.map(s => `${s.start.slice(0, 7).replace("-", ".")} ${esc(placeName(s.place, s.place_en).split(EN ? ", " : " · ")[0])}`).join(" → ") + `</p>` : "";
   if (r.running) {
     const sec = Math.round((r.now_ms - r.started_ms) / 1000);
     out.innerHTML = stops + `<p>${!j ? T(`正在挑选每站的照片（逐张检查有没有人）…已用 ${sec} 秒`, `Choosing each stop's photos (checking each for people)… ${sec} s so far`)
@@ -1312,12 +1333,12 @@ function reasonCN(r) {
   if (!r) return "";
   if (EN) return r;
   let m;
-  if ((m = r.match(/^an exact copy of (.*)$/))) return `与 ${m[1]} 完全相同`;
-  if ((m = r.match(/^nearly the same as (.*) \(sharpness (\d+) against (\d+)\)$/))) return `与 ${m[1]} 几乎相同，清晰度 ${m[2]}（那张 ${m[3]}）`;
-  if ((m = r.match(/^nearly the same as (.*) \(that one is larger or older\)$/))) return `与 ${m[1]} 几乎相同（那张更大或更早）`;
-  if (r.startsWith("blurry and dark")) return "又暗又模糊，可能是误拍";
-  if (r === "very blurry") return "非常模糊";
-  if (r.startsWith("a video under")) return "不到 1.5 秒的视频";
+  if ((m = r.match(/^an exact copy of (.*)$/))) return T(`与 ${m[1]} 完全相同`, r);
+  if ((m = r.match(/^nearly the same as (.*) \(sharpness (\d+) against (\d+)\)$/))) return T(`与 ${m[1]} 几乎相同，清晰度 ${m[2]}（那张 ${m[3]}）`, r);
+  if ((m = r.match(/^nearly the same as (.*) \(that one is larger or older\)$/))) return T(`与 ${m[1]} 几乎相同（那张更大或更早）`, r);
+  if (r.startsWith("blurry and dark")) return T("又暗又模糊，可能是误拍", r);
+  if (r === "very blurry") return T("非常模糊", r);
+  if (r.startsWith("a video under")) return T("不到 1.5 秒的视频", r);
   return r;
 }
 
@@ -1337,7 +1358,7 @@ async function open(i) {
   if (d.duration) rows.push([T("时长", "Length"), d.duration.toFixed(1) + T(" 秒", " s")]);
   if (d.make || d.model) rows.push([T("相机", "Camera"), esc([d.make, d.model].filter(Boolean).join(" "))]);
   if (d.lens) rows.push([T("镜头", "Lens"), esc(d.lens)]);
-  if (d.place) { const pl = EN ? d.place_en || d.place : d.place; rows.push([T("地点", "Place"), `<a href="#place=${encodeURIComponent(pl)}" title="${esc(EN ? d.place : d.place_en)}">${esc(pl)}</a>`]); }
+  if (d.place) { const pl = placeKey(d.place, d.place_en), name = placeName(d.place, d.place_en); placeShown.set(pl, name); rows.push([T("地点", "Place"), `<a href="#place=${encodeURIComponent(pl)}" title="${esc(EN ? d.place : d.place_en)}">${esc(name)}</a>`]); }
   if (d.lat !== undefined) rows.push([T("位置", "GPS"), `<a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=15/${d.lat}/${d.lon}" target="_blank" rel="noopener">${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</a>`]);
   if (d.event) rows.push([T("事件", "Event"), `<a href="#event=${d.event}">${T("同一事件的照片", "Pictures of the same event")}</a>`]);
   if (d.flags.length) rows.push([T("标记", "Flags"), d.flags.map(k => FLAG_CN[k] || k).join(T("、", ", "))]);
@@ -1402,7 +1423,7 @@ function pickPhoto(id, done) {
     busy = false; note(T("加载中…", "Loading…"));
     try {
       if (text) {
-        const r = await api(ai ? "/api/search?" + new URLSearchParams({ text, kind:"photo", limit:120 }) : "/api/files?" + new URLSearchParams({ q:text, kind:"photo", limit:300, offset:0, sort:"taken" }));
+        const r = await api(ai ? "/api/search?" + new URLSearchParams({ text:asked(text), kind:"photo", limit:120 }) : "/api/files?" + new URLSearchParams({ q:text, kind:"photo", limit:300, offset:0, sort:"taken" }));
         if (n !== run) return;
         if (r.files.length) { grid.innerHTML = pics(r.files); grid.scrollTop = 0; } else note(T("没有找到", "Nothing found"));
         return;
@@ -1499,7 +1520,7 @@ let cardJs = null;
 function loadCardJs() {
   return cardJs || (cardJs = new Promise((ok, no) => {
     const s = document.createElement("script"); s.src = "/card.js";
-    s.onload = () => { const c = document.createElement("style"); c.textContent = KC.css("/fonts/"); document.head.append(c); ok(); };
+    s.onload = () => { const c = document.createElement("style"); c.textContent = KC.css("/fonts/", LANG); document.head.append(c); ok(); };
     s.onerror = () => { cardJs = null; s.remove(); no(new Error(T("页面没有加载成功", "The page did not load"))); };
     document.head.append(s);
   }));

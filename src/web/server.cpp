@@ -13,6 +13,7 @@
 #include "core/analyze.hpp"
 #include "core/journey.hpp"
 #include "core/places.hpp"
+#include "core/lang.hpp"
 #include "core/poster.hpp"
 #include "core/wishes.hpp"
 #include "platform/platform.hpp"
@@ -420,7 +421,7 @@ int serve(Library& lib, const ServeOptions& opt) {
         try {
             const Value b = Value::parse(req.body);
             JourneyFilm f;
-            f.lang = b["lang"].str() == "en" ? "en" : "zh";
+            f.lang = lang_or_zh(b["lang"].str());
             const std::string size = b["size"].str("1080x1920");
             if (size != "1080x1920" && size != "1080x1080" && size != "1920x1080") throw std::runtime_error("size: 1080x1920, 1080x1080 or 1920x1080");
             std::sscanf(size.c_str(), "%dx%d", &f.width, &f.height);
@@ -430,11 +431,12 @@ int serve(Library& lib, const ServeOptions& opt) {
             const std::string music = b["music"].str();          // "", a music's id, or "own" (uploaded: own_music())
             if (!music.empty()) {
                 f.music = music == "own" ? own_music() : journey_music_file(lib, music);
-                if (f.music.empty()) throw std::runtime_error(f.lang == "en" ? "That music is not on this computer." : "这台电脑上没有这首音乐。");
+                if (f.music.empty()) throw std::runtime_error(say(f.lang, "这台电脑上没有这首音乐。", "That music is not on this computer.", "このパソコンにその曲はありません。"));
             }
             if (find_kairoframe().empty())
-                throw std::runtime_error(f.lang == "en" ? "KairoFrame is not installed on this computer: it makes the film (https://github.com/aisnote/kairoframe)"
-                                                        : "这台电脑还没有安装 KairoFrame（用它生成视频）：https://github.com/aisnote/kairoframe");
+                throw std::runtime_error(say(f.lang, "这台电脑还没有安装 KairoFrame（用它生成视频）：https://github.com/aisnote/kairoframe",
+                                             "KairoFrame is not installed on this computer: it makes the film (https://github.com/aisnote/kairoframe)",
+                                             "このパソコンには KairoFrame がありません（動画の作成に使います）：https://github.com/aisnote/kairoframe"));
             const JourneyOptions jo = journey_options(b);
             std::lock_guard<std::mutex> l(film.mu);
             if (film.running) { send_json(res, Value::object({{"error", "a film is already being made"}}), 409); return; }
@@ -451,7 +453,7 @@ int serve(Library& lib, const ServeOptions& opt) {
                     const Value j = journey(lib, jo);
                     name = "journey-" + j["from"].str() + "-" + j["to"].str() + "-" + std::to_string(f.width) + "x" + std::to_string(f.height);
                     { std::lock_guard<std::mutex> l2(film.mu); film.journey = j; }
-                    if (!j["stops"].size()) err = f.lang == "en" ? "No trips with enough pictures in this time." : "这段时间里没有找到照片足够多的旅行。";
+                    if (!j["stops"].size()) err = say(f.lang, "这段时间里没有找到照片足够多的旅行。", "No trips with enough pictures in this time.", "この期間に、写真が十分にある旅は見つかりませんでした。");
                     else secs = write_journey_project(lib, j, f, tools, lib.data() + platform::native("/journey/") + name, err);
                 } catch (const std::exception& e) { err = e.what(); }
                 const std::string dir = lib.data() + platform::native("/journey/") + name;
@@ -487,7 +489,7 @@ int serve(Library& lib, const ServeOptions& opt) {
         try {
             const Value b = Value::parse(req.body);
             PosterOptions o;
-            o.lang = b["lang"].str() == "en" ? "en" : "zh";
+            o.lang = lang_or_zh(b["lang"].str());
             o.tmpl = b["template"].str("night");
             o.caption = b["caption"].str().substr(0, 600);
             o.place = b["place"].boolean(true);
@@ -506,6 +508,10 @@ int serve(Library& lib, const ServeOptions& opt) {
     // The small posters. The page draws the previews itself with /card.js and /fonts; GET /api/card/info?id=&lang=&place=1: what
     // they draw from; POST /api/card {id, template, caption, lang, place}: the picture to keep, by KairoFrame (some seconds);
     // GET /card/<id>-<template>.jpg
+    svr.Get("/lang.js", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(lang_js(), "text/javascript; charset=utf-8");
+    });
     svr.Get("/card.js", [&](const httplib::Request&, httplib::Response& res) {
         res.set_header("Cache-Control", "no-store");
         res.set_content(kCardJs, "text/javascript; charset=utf-8");
@@ -522,7 +528,7 @@ int serve(Library& lib, const ServeOptions& opt) {
         try {
             const Value b = Value::parse(req.body);
             CardOptions o;
-            o.lang = b["lang"].str() == "en" ? "en" : "zh";
+            o.lang = lang_or_zh(b["lang"].str());
             o.tmpl = b["template"].str("auto");
             o.caption = b["caption"].str().substr(0, 600);
             o.place = b["place"].boolean(true);

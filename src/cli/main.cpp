@@ -13,6 +13,7 @@
 #include "core/analyze.hpp"
 #include "core/journey.hpp"
 #include "core/library.hpp"
+#include "core/lang.hpp"
 #include "core/poster.hpp"
 #include "core/places.hpp"
 #include "core/scan.hpp"
@@ -327,7 +328,7 @@ int cmd_journey(int argc, char** argv) {
     }
     JourneyFilm film;
     film.lang = a.get("lang", "zh");
-    if (film.lang != "zh" && film.lang != "en") throw Usage("--lang zh or en");
+    if (!known_lang(film.lang)) throw Usage("--lang zh, tw, ja or en");
     const std::string size = a.get("size", "1080x1920");
     if (std::sscanf(size.c_str(), "%dx%d", &film.width, &film.height) != 2 || film.width < 320 || film.height < 320 || film.width > 3840 || film.height > 3840)
         throw Usage("--size WIDTHxHEIGHT, like 1080x1920 (9:16), 1080x1080 or 1920x1080");
@@ -384,7 +385,7 @@ int cmd_card(int argc, char** argv) {
     for (auto& t : card_templates()) known = known || o.tmpl == t.id;
     if (!known) throw Usage("--template: one of kairophoto card --list");
     o.lang = a.get("lang", "zh");
-    if (o.lang != "zh" && o.lang != "en") throw Usage("--lang zh or en");
+    if (!known_lang(o.lang)) throw Usage("--lang zh, tw, ja or en");
     o.caption = a.get("caption");
     o.place = !a.has("no-place");
     std::string out = a.get("o");
@@ -420,7 +421,7 @@ int cmd_poster(int argc, char** argv) {
         if (!known) throw Usage("--template: " + all);
     }
     o.lang = a.get("lang", "zh");
-    if (o.lang != "zh" && o.lang != "en") throw Usage("--lang zh or en");
+    if (!known_lang(o.lang)) throw Usage("--lang zh, tw, ja or en");
     o.caption = a.get("caption");
     o.year = int(a.num("year", 0));
     if (o.year && (o.year < 1000 || o.year > 9999)) throw Usage("--year: four figures, like 2027");
@@ -765,19 +766,19 @@ const Command kCommands[] = {
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
     {"card", "one photo as a small poster to share, in one of 30 templates (JPEG without metadata; KairoFrame draws it)",
-     "kairophoto card <id> [--template ID] [--caption TEXT] [--lang zh|en] [--no-place] [--o FILE.jpg] [--json]\n"
+     "kairophoto card <id> [--template ID] [--caption TEXT] [--lang zh|tw|ja|en] [--no-place] [--o FILE.jpg] [--json]\n"
      "kairophoto card --list [--json]        the templates\n"
      "kairophoto card <id> --info [--json]   what they draw from: place, date, camera, scenes, lines\n"
      "  without --template: the one that suits the photo best. --no-place: no place, no date"},
     {"poster", "one photo as a Happy New Year poster to share (JPEG without metadata; KairoFrame draws it)",
-     "kairophoto poster <id> [--template night|red|palette|polaroid|blank|window] [--caption TEXT] [--lang zh|en] [--year 2027] [--no-place] [--no-brand] [--o FILE.jpg] [--json]\n"
+     "kairophoto poster <id> [--template night|red|palette|polaroid|blank|window] [--caption TEXT] [--lang zh|tw|ja|en] [--year 2027] [--no-place] [--no-brand] [--o FILE.jpg] [--json]\n"
      "kairophoto poster <id> --prepare [--json]\n"
      "  --template: a frame with the photo whole and the words below it (night by default); window: the year across the photo's edge\n"
      "  --caption: the line under \"Happy New Year\" (without it: one that suits what the photo shows); --no-place: without the town and the month\n"
      "  --prepare: makes no poster; a reduced copy of the photo without metadata, and its time and place, to write a caption from"},
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
-     "                   [--video film.mp4 | --project DIR] [--lang zh|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
+     "                   [--video film.mp4 | --project DIR] [--lang zh|tw|ja|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
      "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
      "  --from/--to: whole months (2021-03) or years (2021), both included; without --to: up to this month\n"

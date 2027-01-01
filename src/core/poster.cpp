@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include "core/image.hpp"
 #include "core/journey.hpp"
+#include "core/lang.hpp"
 #include "core/places.hpp"
 #include "core/wishes.hpp"
 #include "platform/platform.hpp"
@@ -34,6 +35,10 @@ std::string preview_of(Library& lib, const Value& f, const Tools& tools) {
         throw std::runtime_error("the photo cannot be read: " + err);
     return p;
 }
+std::string fonts_dir(Library& lib) {
+    const std::string p = find_places(lib.data());
+    return p.empty() ? "" : p.substr(0, p.find_last_of("\\/")) + platform::native("/fonts");
+}
 bool has_people(const Value& f) {
     if (f["faces"].integer() > 0 || f["face_list"].size()) return true;
     for (auto& x : f["flags"].items()) if (x.str() == "people" || x.str() == "selfie") return true;
@@ -53,8 +58,9 @@ void write(const std::string& path, const std::string& text) {
 }
 std::string kairoframe(const std::string& lang) {
     const std::string kf = find_kairoframe();
-    if (kf.empty()) throw std::runtime_error(lang == "en" ? "KairoFrame is not installed on this computer: it draws the poster (https://github.com/aisnote/kairoframe)"
-                                                          : "这台电脑还没有安装 KairoFrame（用它生成海报）：https://github.com/aisnote/kairoframe");
+    if (kf.empty()) throw std::runtime_error(say(lang, "这台电脑还没有安装 KairoFrame（用它生成海报）：https://github.com/aisnote/kairoframe",
+                                                 "KairoFrame is not installed on this computer: it draws the poster (https://github.com/aisnote/kairoframe)",
+                                                 "このパソコンには KairoFrame がありません（ポスターの作成に使います）：https://github.com/aisnote/kairoframe"));
     return kf;
 }
 // the photo at the poster's size from the original; what only ffmpeg reads (a video, a TIFF): its large picture
@@ -129,7 +135,7 @@ Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools&
     const std::string caption = !o.caption.empty() ? o.caption : photo_wishes(lib, id, o.lang, o.place)["lines"].items().at(0).str();
     std::string meta;
     if (o.place) {
-        meta = en ? short_place(f["place_en"].str(), ", ") : short_place(f["place"].str(), " · ");
+        meta = short_place(place_text(o.lang, f["place"].str(), f["place_en"].str()), en ? ", " : " · ");
         bool dated = f["taken"].str().size() >= 7;
         for (auto& x : f["flags"].items()) if (x.str() == "no_date") dated = false;
         if (dated) meta += (meta.empty() ? "" : " · ") + f["taken"].str().substr(0, 4) + "." + f["taken"].str().substr(5, 2);
@@ -169,7 +175,9 @@ Value make_poster(Library& lib, int64_t id, const PosterOptions& o, const Tools&
     std::string html = window ? kPosterNewyearHtml : kPosterFramesHtml;
     replace_all(html, "{{W}}", std::to_string(W));
     replace_all(html, "{{H}}", std::to_string(H));
-    replace_all(html, "{{LANG}}", en ? "en" : "zh-CN");
+    replace_all(html, "{{LANG}}", html_lang(o.lang));
+    replace_all(html, "新年快乐", say(o.lang, "新年快乐", "", "謹賀新年"));
+    own_fonts(html, o.lang, fonts_dir(lib), dir);
     write(assets + "data.js", "window.KP_POSTER = " + data.dump() + ";\n");
     write(dir + platform::native("/index.html"), html);
 
@@ -197,10 +205,11 @@ std::vector<CardTemplate> card_templates() {
 
 Value card_info(Library& lib, int64_t id, const std::string& lang, bool place) {
     const Value f = photo_of(lib, id), w = photo_wishes(lib, id, lang, place, false);
-    Value v = Value::object({{"id", id}, {"lang", lang == "en" ? "en" : "zh"}, {"line", w["lines"].items().empty() ? "" : w["lines"].items()[0].str()}, {"lines", w["lines"]},
+    Value v = Value::object({{"id", id}, {"lang", lang_or_zh(lang)}, {"line", w["lines"].items().empty() ? "" : w["lines"].items()[0].str()}, {"lines", w["lines"]},
                              {"scenes", w["scenes"]}, {"show_place", place}, {"people", has_people(f)}});
     if (place) {
-        for (const char* k : {"place", "place_en"}) if (f.has(k)) v.set(k, f[k]);
+        if (f.has("place")) v.set("place", place_text(lang_or_zh(lang), f["place"].str(), f["place_en"].str()));
+        if (f.has("place_en")) v.set("place_en", f["place_en"]);
         if (f.has("lat") && f.has("lon")) for (const char* k : {"lat", "lon"}) v.set(k, std::round(f[k].num() * 10) / 10);
         const std::string t = f["taken"].str();
         bool dated = t.size() >= 10;
@@ -226,7 +235,7 @@ Value make_card(Library& lib, int64_t id, const CardOptions& o, const Tools& too
     bool known = o.tmpl == "auto";
     for (auto& t : card_templates()) known = known || o.tmpl == t.id;
     if (!known) throw std::runtime_error("no template \"" + o.tmpl + "\"");
-    const std::string places = find_places(lib.data()), fonts = places.empty() ? "" : places.substr(0, places.find_last_of("\\/")) + platform::native("/fonts");
+    const std::string fonts = fonts_dir(lib);
     if (fonts.empty() || !platform::is_dir(fonts)) throw std::runtime_error("the fonts (models/fonts) are missing");
     const std::string posters = lib.data() + platform::native("/posters/"), name = "card-" + std::to_string(id) + "-" + o.tmpl, dir = posters + name;
     if (out.empty()) out = posters + name + ".jpg";
@@ -244,16 +253,14 @@ Value make_card(Library& lib, int64_t id, const CardOptions& o, const Tools& too
     // the fonts: links where the disk allows it, else copies
     for (auto& e : fs::directory_iterator(path_of(fonts))) {
         if (e.path().extension() != ".woff2") continue;
-        const fs::path to = path_of(dir) / "fonts" / e.path().filename();
-        std::error_code ec;
-        fs::remove(to, ec);
-        fs::create_hard_link(e.path(), to, ec);
-        if (ec) fs::copy_file(e.path(), to, fs::copy_options::overwrite_existing);
+        const std::u8string from = e.path().u8string(), file = e.path().filename().u8string();
+        link_file(std::string(from.begin(), from.end()), dir + platform::native("/fonts/") + std::string(file.begin(), file.end()));
     }
     std::string html = kCardHtml;
     replace_all(html, "{{W}}", "2160");
     replace_all(html, "{{H}}", "3280");              // the tallest a template makes; the rest is cut off
-    replace_all(html, "{{LANG}}", o.lang == "en" ? "en" : "zh-CN");
+    replace_all(html, "{{LANG}}", html_lang(o.lang));
+    write(dir + platform::native("/lang.js"), lang_js());
     write(dir + platform::native("/assets/data.js"), "window.KP_CARD = " + Value::object({{"template", o.tmpl}, {"info", info}}).dump() + ";\n");
     write(dir + platform::native("/card.js"), kCardJs);
     write(dir + platform::native("/index.html"), html);

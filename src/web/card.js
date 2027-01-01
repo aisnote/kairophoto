@@ -6,7 +6,10 @@
 const KC = (() => {
   "use strict";
   const FAMILY = ["song", "hei", "brush", "xing", "xiaowei", "longcang", "kai", "bodoni", "bodoni-i", "corm", "corm-i", "arch", "anton", "mono", "pen"];
-  const css = base => FAMILY.map(f => `@font-face{font-family:"kp-${f}";src:url(${base}${f}.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}`).join("") + `
+  // the other languages' typefaces under the same names (tools/make_fonts.py)
+  const OWN = { tw: { song: "song-tc", hei: "hei-tc", kai: "kai-tc", brush: "brush-tc", xing: "kai-tc", xiaowei: "xiaowei-tc", longcang: "pen-tc" },
+                ja: { song: "song-ja", hei: "hei-ja", kai: "kai-ja", brush: "brush-ja", xing: "xing-ja", xiaowei: "xiaowei-ja", longcang: "pen-ja" } };
+  const css = (base, lang) => FAMILY.map(f => `@font-face{font-family:"kp-${f}";src:url(${base}${(OWN[lang] || {})[f] || f}.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}`).join("") + `
 .kc{position:relative;overflow:hidden;width:1080px;color:#17181a;text-align:left;line-height:1.2;letter-spacing:0;font-weight:400;-webkit-text-size-adjust:none}
 .kc *{box-sizing:border-box}.kc div,.kc img,.kc svg,.kc canvas{position:absolute;max-width:none;margin:0;padding:0;border-radius:0}
 .kc img{object-fit:cover}
@@ -62,10 +65,11 @@ const KC = (() => {
   const MON = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
   function data(i, pal) {
-    const zh = i.lang !== "en", top = (i.scenes || []).find(s => SCENES[s.scene]), sc = top ? SCENES[top.scene] : ["日子", "A Day", "日", "other"];
+    // zh: any of the three languages that are not English; their texts through lang.js
+    const zh = i.lang !== "en", t = (a, b) => KL.t(i.lang, a, b), top = (i.scenes || []).find(s => SCENES[s.scene]), sc = top ? SCENES[top.scene] : ["日子", "A Day", "日", "other"];
     const cut = (s, sep) => (s || "").split(sep).map(x => x.trim()).filter(Boolean), pz = cut(i.place, " · "), pe = cut(i.place_en, ", "), has = !!(i.show_place && (pz.length || pe.length));
     const [y, m, dd] = (i.date || "").split("-").map(Number), D = !!y;
-    const d = { zh, src: i.src, thumb: i.thumb || i.src, ratio: i.w / i.h, seed: (i.id % 99991) + 3, line: i.line || "", scenes: i.scenes || [], sure: !!top, glyph: sc[2], scene: zh ? sc[0] : sc[1], sceneEn: sc[1], people: !!i.people,
+    const d = { zh, t, lang: i.lang, src: i.src, thumb: i.thumb || i.src, ratio: i.w / i.h, seed: (i.id % 99991) + 3, line: i.line || "", scenes: i.scenes || [], sure: !!top, glyph: i.lang === "en" ? sc[2] : t(sc[2], ""), scene: t(sc[0], sc[1]), sceneEn: sc[1], people: !!i.people,
       hasPlace: has, town: has ? (zh ? pz[0] : pe[0]) || "" : "", townEn: has ? pe[0] || "" : "", land: has ? (zh ? pz[pz.length - 1] : pe[pe.length - 1]) || "" : "", landEn: has ? pe[pe.length - 1] || "" : "",
       hasDate: D && i.show_place, y, m, dd, time: i.time || "", hour: +(i.time || "12").slice(0, 2), camera: i.camera || "", lens: i.lens || "", brand: "KairoPhoto" };
     d.title = d.town || d.scene; d.titleEn = d.townEn || d.sceneEn; d.where = [d.town, d.land !== d.town ? d.land : ""].filter(Boolean).join(zh ? " · " : ", ");
@@ -106,7 +110,7 @@ const KC = (() => {
     return page(r.H, bg, box({ l: m, t: m, w, h: r.H - 2 * m }, "background:#fff;border-radius:26px;box-shadow:0 14px 40px rgba(0,0,0,.25)"),
       ph(r, d, r.w > w - 4 ? "border-radius:26px 26px 0 0" : "margin-top:26px;transform:translateY(-13px)"),
       tx({ f: "arch", l: 82, t: y + 24, s: 112, c: ink, fwt: 800, lh: 1.12, fw: 912, css: "letter-spacing:-.03em" }, d.title), tx({ f: "arch", r: 84, t: y + 158, s: 23, c: "#6d7382", fw: 420 }, d.land),
-      tx({ f: "arch", l: 86, t: y + 160, s: 20, c: hsl(d.main, 38, 55), ls: .22, fwt: 600 }, d.zh ? "BOARDING PASS · 登机牌" : "BOARDING PASS"),
+      tx({ f: "arch", l: 86, t: y + 160, s: 20, c: hsl(d.main, 38, 55), ls: .22, fwt: 600 }, d.zh ? "BOARDING PASS · " + d.t("登机牌", "") : "BOARDING PASS"),
       box({ l: m + 34, t: y + 217, w: w - 68, h: 0 }, "border-top:3px dashed #cfd3dc"), notch(m), notch(m + w),
       cell(84, y + 244, "DATE", d.ymd), cell(320, y + 244, "TIME", d.time || "—"), d.coord ? cell(480, y + 244, "LATITUDE", d.coord[0]) : "",
       tx({ f: "kai", l: 84, t: y + 322, s: 26, c: ink, w: 590, fh: 44 }, d.line), svg({ l: 744, t: y + 246, w: 252, h: 92 }, bars), tx({ f: "mono", r: 84, t: y + 344, s: 15, c: "#8a90a0", ls: .12 }, `KAIROPHOTO ${d.ymd.replace(/\./g, "")}`));
@@ -124,7 +128,7 @@ const KC = (() => {
   // ---- cinema
   add("scope", "film", "宽银幕", "Widescreen", { night: 1, sky: .8, road: .9, one: .5, city: .7, water: .4, snow: .4, o: "l", dark: .2, base: -.12 }, d => {
     const r = room(d, { top: 128, side: 0, foot: 262 }), when = d.hour < 6 ? ["夜", "NIGHT"] : d.hour < 9 ? ["清晨", "MORNING"] : d.hour < 17 ? ["日", "DAY"] : d.hour < 20 ? ["黄昏", "DUSK"] : ["夜", "NIGHT"];
-    return page(r.H, "#000", tx({ f: "mono", l: 48, t: 52, s: 20, c: "#8d8d88", ls: .06, fw: 700 }, d.zh ? `外景 ${d.title}${d.time ? " — " + when[0] : ""}` : `EXT. ${d.title.toUpperCase()}${d.time ? " — " + when[1] : ""}`), tx({ f: "mono", r: 48, t: 52, s: 20, c: "#8d8d88", ls: .06 }, d.ymd), ph(r, d),
+    return page(r.H, "#000", tx({ f: "mono", l: 48, t: 52, s: 20, c: "#8d8d88", ls: .06, fw: 700 }, d.zh ? `${d.t("外景", "")} ${d.title}${d.time ? " — " + d.t(when[0], "") : ""}` : `EXT. ${d.title.toUpperCase()}${d.time ? " — " + when[1] : ""}`), tx({ f: "mono", r: 48, t: 52, s: 20, c: "#8d8d88", ls: .06 }, d.ymd), ph(r, d),
       tx({ f: "hei", l: 90, t: r.F + 66, w: 900, s: 41, c: "#f5edd4", al: "center", fh: 116, lh: 1.42, css: "text-wrap:balance" }, d.line), tx({ f: "mono", l: 0, w: 1080, b: 30, s: 16, c: "#55554f", al: "center" }, d.brand));
   });
   add("onesheet", "film", "电影海报", "One-Sheet", { one: 1, many: .6, night: .8, city: .8, wild: .7, fest: .7, snow: .5, o: "p", dark: .4 }, d => {
@@ -169,7 +173,7 @@ const KC = (() => {
     return page(r.H, "linear-gradient(180deg,#efedea,#dfdcd7)", box({ l: 0, t: 0, w: 1080, h: r.H }, "background:radial-gradient(ellipse 80% 60% at 50% 12%,rgba(255,255,255,.75),rgba(255,255,255,0))"),
       box({ l: f.l - 16, t: f.t - 16, w: f.w + 32, h: f.h + 32 }, "background:linear-gradient(135deg,#3a342e,#1c1815 60%);box-shadow:0 4px 8px rgba(0,0,0,.25),0 34px 60px rgba(0,0,0,.32)"), box(f, "background:#fdfcfa;box-shadow:inset 0 3px 12px rgba(0,0,0,.28)"), ph(r, d, "box-shadow:0 0 0 1px rgba(0,0,0,.18)"),
       box({ l: 540 - 260, t: y + 88, w: 520, h: 176 }, "background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.2),0 8px 18px rgba(0,0,0,.08)"), tx({ f: "song", l: 304, t: y + 106, s: 30, fwt: 700, fw: 470 }, d.title + (d.hasDate ? `${d.zh ? "，" : ", "}${d.y}` : "")),
-      tx({ f: "song", l: 304, t: y + 156, s: 22, c: "#3f3d39", w: 472, fh: 66, lh: 1.5 }, d.line), tx({ f: "arch", l: 304, t: y + 230, s: 15, c: "#8c8983" }, [d.zh ? "摄影" : "Photograph", d.camera, d.brand].filter(Boolean).join(" · ")));
+      tx({ f: "song", l: 304, t: y + 156, s: 22, c: "#3f3d39", w: 472, fh: 66, lh: 1.5 }, d.line), tx({ f: "arch", l: 304, t: y + 230, s: 15, c: "#8c8983" }, [d.t("摄影", "Photograph"), d.camera, d.brand].filter(Boolean).join(" · ")));
   });
   add("mat", "gallery", "双层卡纸", "Double Mat", { flower: .9, one: .8, many: .9, old: .7, asia: .6, wood: .6, pet: .6, water: .5 }, d => {
     const r = room(d, { top: 112, side: 112, foot: 306 }), y = r.F, g = d.main, dk = d.tone < 62, bg = hsl(g, dk ? 24 : 33, clamp(g.s * .55, 6, 32)), ink = hsl(g, 88, 26), b = 26;
@@ -253,7 +257,7 @@ const KC = (() => {
     const r = room(d, { top: 56, side: 56, foot: 420 }), y = r.F, red = "#e2231a", t = d.zh ? d.title : d.title.toLowerCase();
     const col = (x, k, v) => tx({ f: "arch", l: x, t: y + 262, s: 18, c: red, fwt: 650 }, k) + tx({ f: "arch", l: x, t: y + 290, s: 22, w: 290, fh: 86, lh: 1.42 }, v);
     return page(r.H, "#f2f1ed", ph(r, d), tx({ f: "arch", l: 48, t: y + 26, s: 190, fwt: 800, lh: 1.05, fw: 976, css: "letter-spacing:-.055em" }, t), box({ l: 56, t: y + 244, w: 968, h: 4 }, "background:#17181a"),
-      tx({ f: "arch", l: 56, t: y + 262, s: 25, fwt: 550, w: 440, fh: 110, lh: 1.45 }, d.line), d.land ? col(560, d.zh ? "地点" : "Place", d.land) : "", d.ymd ? col(740, d.zh ? "日期" : "Date", d.ymd) : "", tx({ f: "arch", r: 56, t: y + 262, s: 18, c: "#8b8a85" }, d.brand));
+      tx({ f: "arch", l: 56, t: y + 262, s: 25, fwt: 550, w: 440, fh: 110, lh: 1.45 }, d.line), d.land ? col(560, d.t("地点", "Place"), d.land) : "", d.ymd ? col(740, d.t("日期", "Date"), d.ymd) : "", tx({ f: "arch", r: 56, t: y + 262, s: 18, c: "#8b8a85" }, d.brand));
   });
   add("bigdate", "type", "超大日期", "Big Date", { many: .8, fest: .8, city: .6, food: .7, pet: .6, road: .5, need: ["date"] }, d => {
     const r = room(d, { top: 48, side: 48, foot: 452 }), y = r.F, g = d.main, lt = d.tone > 55, bg = lt ? hsl(g, 93, clamp(g.s * .5, 8, 40)) : hsl(g, 13, clamp(g.s * .7, 8, 42)), hot = lt ? hsl(g, 32, clamp(g.s, 30, 82)) : hsl(g, 68, clamp(g.s, 36, 84)), ink = lt ? hsl(g, 14, 30) : "#f6f1e6";
@@ -275,7 +279,7 @@ const KC = (() => {
   });
   add("calendar", "note", "日历", "Calendar", { many: .9, pet: .8, food: .7, flower: .7, fest: .6, room: .6, snow: .4, need: ["date"] }, d => {
     const r = room(d, { top: 52, side: 52, foot: 470 }), y = r.F, first = new Date(Date.UTC(d.y, d.m - 1, 1)).getUTCDay(), n = new Date(Date.UTC(d.y, d.m, 0)).getUTCDate(), hot = "#d6402f", cw = 74, ch = 52, X = 1028 - 7 * cw, Y = y + 42;
-    let g = (d.zh ? "日一二三四五六" : "SMTWTFS").split("").map((s, i) => tx({ f: "arch", l: X + i * cw, w: cw, t: Y, s: 19, al: "center", c: i % 6 ? "#97989c" : hot, fwt: 600 }, s)).join("");
+    let g = d.t("日一二三四五六", "SMTWTFS").split("").map((s, i) => tx({ f: "arch", l: X + i * cw, w: cw, t: Y, s: 19, al: "center", c: i % 6 ? "#97989c" : hot, fwt: 600 }, s)).join("");
     for (let k = 1; k <= n; k++) { const i = (first + k - 1) % 7, j = Math.floor((first + k - 1) / 7), on = k === d.dd; if (on) g += svg({ l: X + i * cw + 6, t: Y + 34 + j * ch - 5, w: 62, h: 52 }, `<path d="M31 4C12 4 5 14 5 27s11 21 27 21 26-8 26-22S46 5 26 6" stroke="${hot}" stroke-width="4.5" stroke-linecap="round"/>`); g += tx({ f: "arch", l: X + i * cw, w: cw, t: Y + 38 + j * ch, s: 25, al: "center", c: on ? hot : i % 6 ? "#2c2d30" : hot, fwt: on ? 800 : 500 }, String(k)); }
     return page(r.H, "#fffefb", ph(r, d), tx({ f: "bodoni", l: 46, t: y + 14, s: 200, fwt: 500, lh: 1.05, css: "letter-spacing:-.04em" }, String(d.m)), tx({ f: "arch", l: 54, t: y + 226, s: 26, fwt: 600 }, d.zh ? `${d.y} 年` : `${d.mon} ${d.y}`), tx({ f: "kai", l: 54, t: y + 276, s: 28, c: "#4d4e52", w: 380, fh: 112, lh: 1.42 }, d.line), tx({ f: "arch", l: 54, b: 34, s: 17, c: "#9b9ca0" }, [d.town, d.brand].filter(Boolean).join(" · ")), g);
   });
@@ -293,12 +297,12 @@ const KC = (() => {
   add("birthday", "fest", "生日", "Birthday", { many: .25, base: -.7 }, d => {
     const r = room(d, { top: 96, side: 96, foot: 356 }), y = r.F, rnd = rng(d.seed), p = ["#ff6f61", "#ffc145", "#3fb8af", "#5b7fdb", "#f78fb3"]; let s = "";
     for (let i = 0; i < 190; i++) { const x = rnd() * 1080, v = rnd() * r.H, k = p[Math.floor(rnd() * 5)], a = rnd() * 360; if (x > r.x - 26 && x < r.x + r.w + 26 && v > r.y - 26 && v < y + 26) continue; if (v > y && x > 130 && x < 950 && v < r.H - 30) continue; s += rnd() < .6 ? `<rect x="-6" y="-11" width="12" height="22" rx="2" fill="${k}" transform="translate(${x.toFixed(0)} ${v.toFixed(0)}) rotate(${a.toFixed(0)})"/>` : rnd() < .5 ? `<circle cx="${x.toFixed(0)}" cy="${v.toFixed(0)}" r="8" fill="${k}"/>` : `<path transform="translate(${x.toFixed(0)} ${v.toFixed(0)}) rotate(${a.toFixed(0)})" d="M-16 0q8-14 16 0t16 0" stroke="${k}" stroke-width="5" stroke-linecap="round"/>`; }
-    return page(r.H, "#fff6e9", svg({ l: 0, t: 0, w: 1080, h: r.H }, s), box({ l: r.x - 16, t: r.y - 16, w: r.w + 32, h: r.h + 32 }, "background:#fff;border-radius:10px;box-shadow:0 12px 34px rgba(150,80,30,.22)"), ph(r, d, "border-radius:4px"), tx({ f: d.zh ? "brush" : "pen", l: 540, t: y + 48, s: 140, c: "#e8503f", fwt: 700, fw: 800, lh: 1.1, css: "transform:translateX(-50%)" }, d.zh ? "生日快乐" : "Happy Birthday"),
+    return page(r.H, "#fff6e9", svg({ l: 0, t: 0, w: 1080, h: r.H }, s), box({ l: r.x - 16, t: r.y - 16, w: r.w + 32, h: r.h + 32 }, "background:#fff;border-radius:10px;box-shadow:0 12px 34px rgba(150,80,30,.22)"), ph(r, d, "border-radius:4px"), tx({ f: d.zh ? "brush" : "pen", l: 540, t: y + 48, s: 140, c: "#e8503f", fwt: 700, fw: 800, lh: 1.1, css: "transform:translateX(-50%)" }, d.t("生日快乐", "Happy Birthday")),
       tx({ f: "kai", l: 170, w: 740, t: y + 216, s: 31, c: "#6b4a35", al: "center", fh: 82, lh: 1.4, css: "text-wrap:balance" }, d.line), tx({ f: "arch", l: 0, w: 1080, b: 30, s: 18, c: "#b08a6d", al: "center" }, [d.ymd, d.brand].filter(Boolean).join("  ·  ")));
   });
   add("since", "fest", "那天", "Since That Day", { many: .6, one: .5, base: -.25, need: ["date", "past"] }, d => {
     const r = room(d, { top: 64, side: 64, foot: 420 }), y = r.F, g = d.main, bg = hsl(g, 11, clamp(g.s * .5, 6, 30)), c = "#f3ead8", hot = hsl(g, 74, clamp(g.s, 26, 70));
-    return page(r.H, bg, ph(r, d), tx({ f: "kai", l: 66, t: y + 46, s: 30, c }, d.zh ? "从那天到今天，已经" : "Since that day"), tx({ f: "bodoni", l: 58, t: y + 78, s: 190, c: hot, fwt: 500, lh: 1.12, css: "letter-spacing:-.03em", raw: 1, fw: 960 }, `${d.days.toLocaleString("en-US")}<span class="kai" style="font-size:.27em;letter-spacing:0;margin-left:.3em;color:${c}">${d.zh ? "天" : d.days === 1 ? "day" : "days"}</span>`),
+    return page(r.H, bg, ph(r, d), tx({ f: "kai", l: 66, t: y + 46, s: 30, c }, d.t("从那天到今天，已经", "Since that day")), tx({ f: "bodoni", l: 58, t: y + 78, s: 190, c: hot, fwt: 500, lh: 1.12, css: "letter-spacing:-.03em", raw: 1, fw: 960 }, `${d.days.toLocaleString("en-US")}<span class="kai" style="font-size:.27em;letter-spacing:0;margin-left:.3em;color:${c}">${d.t("天", d.days === 1 ? "day" : "days")}</span>`),
       box({ l: 66, t: y + 306, w: 948, h: 1.5 }, "background:rgba(243,234,216,.3)"), tx({ f: "kai", l: 66, t: y + 326, s: 28, c, w: 600, fh: 78, lh: 1.35 }, d.line), rows({ f: "arch", r: 66, t: y + 326, s: 19, c, al: "right", lh: 1.75, css: "opacity:.66" }, [[d.town, d.ymd].filter(Boolean).join("  "), d.brand]));
   });
   add("spring", "fest", "春节", "Spring Festival", { asia: .3, food: .25, many: .25, base: -.7 }, d => {
@@ -306,7 +310,7 @@ const KC = (() => {
     for (const [cx, k] of [[0, 1], [1080, -1]]) for (let i = 0; i < 5; i++) s += `<path d="M${cx} ${r.H - 30 - i * 46}q${k * 60}-46 ${k * 120} 0t${k * 120} 0" stroke="${g}" stroke-width="4" opacity="${.5 - i * .08}"/>`;
     return page(r.H, `radial-gradient(circle at 50% 45%,#c92a26,#981016)`, box({ l: 0, t: 0, w: 1080, h: r.H }, `background:${grain(.05)}`), svg({ l: 0, t: 0, w: 1080, h: r.H }, s), box({ l: r.x - 8, t: r.y - 8, w: r.w + 16, h: r.h + 16 }, `background:${g}`), box({ l: r.x - 3, t: r.y - 3, w: r.w + 6, h: r.h + 6 }, "background:#981016"), ph(r, d),
       box({ l: 118, t: y + 88, w: 168, h: 168 }, `transform:rotate(45deg);background:${g};box-shadow:0 10px 24px rgba(60,0,0,.4)`), box({ l: 128, t: y + 98, w: 148, h: 148 }, "transform:rotate(45deg);background:#c0201d"), tx({ f: "brush", l: 102, w: 200, t: y + 106, s: 118, al: "center", c: "#ffe2a0", lh: 1.1 }, "福"),
-      tx({ f: d.zh ? "brush" : "corm", l: 372, t: y + 66, s: d.zh ? 142 : 88, fw: 640, fwt: d.zh ? 400 : 600, lh: 1.15, css: `background:${gd};-webkit-background-clip:text;background-clip:text;color:transparent` }, d.zh ? "新春大吉" : "Happy Spring Festival"), tx({ f: "kai", l: 376, t: y + 232, s: 29, c: "#ffe9c0", w: 620, fh: 82, lh: 1.4 }, d.line), tx({ f: "arch", r: 84, b: 34, s: 18, c: "rgba(255,226,176,.75)" }, [d.ym, d.brand].filter(Boolean).join("  ·  ")));
+      tx({ f: d.zh ? "brush" : "corm", l: 372, t: y + 66, s: d.zh ? 142 : 88, fw: 640, fwt: d.zh ? 400 : 600, lh: 1.15, css: `background:${gd};-webkit-background-clip:text;background-clip:text;color:transparent` }, d.t("新春大吉", "Happy Spring Festival")), tx({ f: "kai", l: 376, t: y + 232, s: 29, c: "#ffe9c0", w: 620, fh: 82, lh: 1.4 }, d.line), tx({ f: "arch", r: 84, b: 34, s: 18, c: "rgba(255,226,176,.75)" }, [d.ym, d.brand].filter(Boolean).join("  ·  ")));
   });
 
   // ---------------------------------------------------------------- which suits the photo

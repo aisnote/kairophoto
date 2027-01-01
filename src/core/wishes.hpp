@@ -15,4 +15,5 @@ json::Value photo_wishes(Library& lib, int64_t id, const std::string& lang, bool
 
 struct EverydayLines { std::vector<const char*> zh, en; };
 const std::map<std::string, EverydayLines>& everyday_lines();   // by scene
+const std::map<std::string, std::vector<const char*>>& japanese_lines();   // by scene; "": any photo; "{p}": with its town
 }  // namespace kp

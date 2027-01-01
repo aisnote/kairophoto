@@ -1,6 +1,7 @@
 // journey.cpp — the journey film (journey.hpp): the stops of the last years from the catalogue, written as a KairoFrame
 // project, rendered to MP4.
 #include "core/journey.hpp"
+#include "core/lang.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -573,9 +574,11 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
     std::string html = replace_all(kJourneyHtml, "{{W}}", std::to_string(film.width));
     html = replace_all(html, "{{H}}", std::to_string(film.height));
     html = replace_all(html, "{{D}}", dur);
-    html = replace_all(html, "{{LANG}}", film.lang == "en" ? "en" : "zh-CN");
+    html = replace_all(html, "{{LANG}}", html_lang(film.lang));
+    own_fonts(html, film.lang, models_dir(lib) + sep + "fonts", dir);
     html = replace_all(html, "{{AUDIO}}", audio);
     if (!write_text(dir + sep + "index.html", html, error) ||
+        !write_text(assets + sep + "lang.js", lang_js(), error) ||
         !write_text(assets + sep + "data.js", "window.KP_JOURNEY = " + data.dump() + ";\n", error) ||
         !write_text(assets + sep + "world.js", "window.KP_WORLD = " + world + ";\n", error))
         return -1;

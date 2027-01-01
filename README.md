@@ -1,6 +1,6 @@
 # kairophoto
 
-中文 | [English](README.en.md) · 产品页：https://aisnote.github.io/kairophoto-app/
+简体中文 | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [English](README.en.md) · 产品页：https://aisnote.github.io/kairophoto-app/
 
 扫描照片和视频文件夹，建一个目录库（SQLite + WebP 缩略图），找出重复照片、截图、自拍、非相机图片和拍坏的照片，
 按人脸把照片归到每个人，按拍摄地点（离线反查城市）和事件整理，在内网网页上浏览，把不要的移到你指定的回收站目录（可以恢复）。
@@ -32,8 +32,8 @@ kairophoto query --person 12                  # 某个人的照片
 kairophoto events                             # 事件：同一时间段、同一地点拍的照片（至少 3 张）
 kairophoto query --event 123 --sort oldest    # 一个事件里的照片，按先后
 kairophoto places                             # 拍摄地点；query --place 普莱森顿 / --country US
-kairophoto card 12345                         # 小海报：30 个模板（旅行、电影、杂志、画廊、胶片、东方、取色、字体、手账、节日），默认用最配照片的一个（--list 看全部；--template 编号；--caption 文字；--no-place；--lang en；需要 KairoFrame）
-kairophoto poster 12345                       # 新年海报：把一张照片做成 Happy New Year 小海报（--template night|red|palette|polaroid|blank|window；--caption 祝福语；--no-place；--lang en；需要 KairoFrame）
+kairophoto card 12345                         # 小海报：30 个模板（旅行、电影、杂志、画廊、胶片、东方、取色、字体、手账、节日），默认用最配照片的一个（--list 看全部；--template 编号；--caption 文字；--no-place；--lang tw|ja|en；需要 KairoFrame）
+kairophoto poster 12345                       # 新年海报：把一张照片做成 Happy New Year 小海报（--template night|red|palette|polaroid|blank|window；--caption 祝福语；--no-place；--lang tw|ja|en；需要 KairoFrame）
 kairophoto journey --video 旅程.mp4            # 旅程视频：过去 5 年去过的地方做成地图动画（--years 10；--lang en；--size 1080x1080）
 ```
 
@@ -49,6 +49,8 @@ Linux 默认 `$XDG_DATA_HOME/KairoPhoto` 或 `~/.local/share/KairoPhoto`）。
 退出码：0 成功，1 失败，2 用法错误。
 
 视频（以及 gif、bmp、tiff）需要 `ffmpeg` 和 `ffprobe`（Windows 上是 `.exe`）：放在 kairophoto 旁边、它的 `ffmpeg` 子目录里，或在 PATH 上。
+
+网页支持简体中文、繁体中文、日文和英文：默认跟随浏览器的语言，可以在“筛选”里切换。
 
 ## 识别什么
 

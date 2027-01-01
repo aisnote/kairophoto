@@ -1,6 +1,6 @@
 # kairophoto
 
-[中文](README.md) | English · Product page: https://aisnote.github.io/kairophoto-app/
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | English · Product page: https://aisnote.github.io/kairophoto-app/
 
 Scans folders of photos and videos and builds a catalogue (SQLite + WebP thumbnails). It finds duplicate photos,
 screenshots, selfies, non-camera pictures and failed shots; groups photos by the people in them (faces); organises them by
@@ -34,8 +34,8 @@ kairophoto query --person 12                  # one person's photos
 kairophoto events                             # events: photos taken in the same period at the same place (3 or more)
 kairophoto query --event 123 --sort oldest    # the photos of one event, in order
 kairophoto places                             # where photos were taken; query --place Pleasanton / --country US
-kairophoto card 12345                         # one photo as a small poster in one of 30 templates, by default the best suited (--list; --template ID; --caption TEXT; --no-place; --lang en; needs KairoFrame)
-kairophoto poster 12345                       # one photo as a Happy New Year poster (--template night|red|palette|polaroid|blank|window; --caption TEXT; --no-place; --lang en; needs KairoFrame)
+kairophoto card 12345                         # one photo as a small poster in one of 30 templates, by default the best suited (--list; --template ID; --caption TEXT; --no-place; --lang en|ja|tw; needs KairoFrame)
+kairophoto poster 12345                       # one photo as a Happy New Year poster (--template night|red|palette|polaroid|blank|window; --caption TEXT; --no-place; --lang en|ja|tw; needs KairoFrame)
 kairophoto journey --video journey.mp4        # the journey film: the last 5 years of trips as an animated map (--years 10; --lang en; --size 1080x1080)
 ```
 
@@ -56,6 +56,9 @@ Every command takes `--json` (one JSON document on stdout) and `--data <folder>`
 Exit codes: 0 success, 1 failure, 2 usage error.
 
 Videos (and gif, bmp, tiff) need `ffmpeg` and `ffprobe`: beside kairophoto, in its `ffmpeg` sub-folder, or on PATH.
+
+The web page speaks English, Japanese and Chinese (simplified and traditional): the browser's language by default, another one
+under "Filters".
 
 ## What it recognises
 

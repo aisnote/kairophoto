@@ -8,6 +8,7 @@
      is drawn by draw(t) from its time alone, on KairoFrame's hf-seek event. -->
 <script src="assets/data.js"></script>
 <script src="assets/world.js"></script>
+<script src="assets/lang.js"></script>
 <style>
   html, body { margin: 0; background: #0a111d; }
   #root { position: relative; overflow: hidden; background: #0a111d; color: #fff;
@@ -55,7 +56,7 @@
 (function () {
   "use strict";
   const J = window.KP_JOURNEY, WORLD = window.KP_WORLD, M = WORLD.w;
-  const W = J.width, H = J.height, EN = J.lang === "en";
+  const W = J.width, H = J.height, EN = J.lang === "en", T = (zh, en) => KL.t(J.lang, zh, en);
   const $ = id => document.getElementById(id);
   const NS = "http://www.w3.org/2000/svg";
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -110,16 +111,15 @@
     return `${y1}年${m1}月${d1}日–${y2}年${m2}月${d2}日`;
   }
   function nameParts(s) {
-    const parts = EN ? (s.place_en || s.place).split(", ") : s.place.split(" · ");
+    const parts = KL.place(J.lang, s.place, s.place_en).split(EN ? ", " : " · ");
     return { name: parts[0], sub: parts.slice(1).join(EN ? ", " : " · ") };
   }
   const years = J.years_text.split("–");
-  $("title").querySelector(".big").textContent = EN ? "My journeys" : "我的足迹";
+  $("title").querySelector(".big").textContent = T("我的足迹", "My journeys");
   $("title").querySelector(".small").textContent = `${years[0]} – ${years[1]}`;
-  $("end").querySelector(".big").textContent = EN ? `${J.cities} cities · ${J.countries} ${J.countries === 1 ? "country" : "countries"}`
-                                                  : `${J.cities} 个城市 · ${J.countries} 个国家`;
-  $("end").querySelector(".small").textContent = EN ? `${num(J.pictures)} photos · ${years[0]}–${years[1]}` : `${num(J.pictures)} 张照片 · ${years[0]}–${years[1]}`;
-  $("end").querySelector(".brand").textContent = J.brand ? (EN ? "Made with KairoPhoto" : "用 KairoPhoto 制作") : "";
+  $("end").querySelector(".big").textContent = T(`${J.cities} 个城市 · ${J.countries} 个国家`, `${J.cities} cities · ${J.countries} ${J.countries === 1 ? "country" : "countries"}`);
+  $("end").querySelector(".small").textContent = T(`${num(J.pictures)} 张照片 · ${years[0]}–${years[1]}`, `${num(J.pictures)} photos · ${years[0]}–${years[1]}`);
+  $("end").querySelector(".brand").textContent = J.brand ? T("用 KairoPhoto 制作", "Made with KairoPhoto") : "";
   $("barl").textContent = years[0];
   $("barr").textContent = years[1];
 
@@ -137,7 +137,7 @@
     s.x = x; s.y = y; px = x;
     const n = nameParts(s);
     s.name = n.name; s.sub = n.sub;
-    s.meta = dates(s.start, s.end) + " · " + (EN ? `${num(s.pictures)} photos` : `${num(s.pictures)} 张照片`);
+    s.meta = dates(s.start, s.end) + " · " + T(`${num(s.pictures)} 张照片`, `${num(s.pictures)} photos`);
     s.year = Number(s.start.slice(0, 4));
   }
   const xs = S.map(s => s.x), ys = S.map(s => s.y);

@@ -6,6 +6,7 @@
 <!-- One photo in one of card.js's templates, one frame drawn by KairoFrame. kairophoto writes this page with card.js,
      assets/data.js, the photo and the fonts, and cuts off the magenta left below the poster (its height is the template's). -->
 <script src="assets/data.js"></script>
+<script src="lang.js"></script>
 <script src="card.js"></script>
 <style>
   html, body { margin: 0; }
@@ -19,7 +20,7 @@
   "use strict";
   const P = window.KP_CARD, root = document.getElementById("root");
   root.style.width = "{{W}}px"; root.style.height = "{{H}}px";
-  const st = document.createElement("style"); st.textContent = KC.css("fonts/"); document.head.append(st);
+  const st = document.createElement("style"); st.textContent = KC.css("fonts/", P.info.lang); document.head.append(st);
   const load = async src => { const i = new Image(); i.src = src; await i.decode(); return i; };
   const ready = (async () => {
     const [photo, thumb] = await Promise.all([load("assets/photo.webp"), load("assets/thumb.webp")]);

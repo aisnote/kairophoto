@@ -6,6 +6,7 @@
 #include <mutex>
 #include <vector>
 #include "core/ai_pass.hpp"
+#include "core/lang.hpp"
 #include "platform/platform.hpp"
 
 namespace kp {
@@ -137,7 +138,7 @@ const std::vector<const char*> kDayPlaceEn = {"Think of {p}, and the light comes
 
 // does a line speak of the New Year, or of a year beginning or ending?
 bool of_new_year(const std::string& s) {
-    for (const char* w : {"新年", "新的一年", "旧年", "一年", "去年", "年就到了", "年景", "过了年"}) if (s.find(w) != std::string::npos) return true;
+    for (const char* w : {"新年", "新的一年", "旧年", "一年", "去年", "年就到了", "年景", "过了年", "新しい年", "旧年", "よい新年"}) if (s.find(w) != std::string::npos) return true;
     for (size_t p = 0; (p = s.find("year", p)) != std::string::npos; p += 4) if (p + 4 >= s.size() || s[p + 4] != 's') return true;   // "years" may stay
     return false;
 }
@@ -170,13 +171,13 @@ const std::vector<std::vector<float>>& scene_vectors(Library& lib) {
 }  // namespace
 
 Value photo_wishes(Library& lib, int64_t id, const std::string& lang, bool place, bool new_year) {
-    const bool en = lang == "en";
+    const bool en = lang == "en", ja = lang == "ja";
     std::string emb, town;
     {
         std::lock_guard<std::mutex> l(lib.lock());
-        auto s = lib.db().prepare(en ? "SELECT emb, place_en FROM files WHERE id=?" : "SELECT emb, place FROM files WHERE id=?");
+        auto s = lib.db().prepare("SELECT emb, place, place_en FROM files WHERE id=?");
         s.bind(1, id);
-        if (s.step()) { if (!s.null(0)) emb = s.blob(0); if (!s.null(1)) town = s.text(1); }
+        if (s.step()) { if (!s.null(0)) emb = s.blob(0); town = place_text(lang, s.null(1) ? "" : s.text(1), s.null(2) ? "" : s.text(2)); }
     }
     town = town.substr(0, town.find(en ? ", " : " · "));
 
@@ -209,12 +210,16 @@ Value photo_wishes(Library& lib, int64_t id, const std::string& lang, bool place
         const Scene& s = scenes()[rank[k].second];
         if (rank[k].first < (k ? 0.15 : 0.24) || rank[k].first < rank[0].first * 0.4 || s.zh.empty()) break;
         std::vector<std::string> lines;
-        for (const char* x : en ? s.en : s.zh) if (new_year || !of_new_year(x)) lines.push_back(x);
-        if (!new_year) {
+        if (ja) {
+            const auto own = japanese_lines().find(s.id);
+            if (own != japanese_lines().end()) for (const char* x : own->second) if (new_year || !of_new_year(x)) lines.push_back(x);
+        } else for (const char* x : en ? s.en : s.zh) if (new_year || !of_new_year(x)) lines.push_back(x);
+        if (!new_year && !ja) {
             const auto more = everyday_lines().find(s.id);
             if (more != everyday_lines().end()) for (const char* x : en ? more->second.en : more->second.zh) lines.push_back(x);
         }
         if (lines.empty()) continue;
+        if (lang == "tw") for (auto& x : lines) x = trad(x);
         std::rotate(lines.begin(), lines.begin() + long(size_t(id) % lines.size()), lines.end());      // not the same first line for every such photo
         packs.push_back(lines);
         used.push(Value::object({{"scene", s.id}, {"share", std::round(rank[k].first * 100) / 100}}));
@@ -224,13 +229,14 @@ Value photo_wishes(Library& lib, int64_t id, const std::string& lang, bool place
     for (size_t round = 0; round < 6; round++)
         for (size_t k = 0; k < packs.size(); k++) for (size_t n = 0; n < (k ? 1u : 2u) && !packs[k].empty(); n++) { out.push_back(packs[k].front()); packs[k].erase(packs[k].begin()); }
     if (place && !town.empty()) {
-        std::vector<const char*> pl = en ? kPlaceEn : kPlaceZh;
-        if (!new_year) for (const char* x : en ? kDayPlaceEn : kDayPlaceZh) pl.push_back(x);
-        for (const char* x : pl) { std::string t = x; if (!new_year && of_new_year(t)) continue; t.replace(t.find("{p}"), 3, town); out.push_back(t); }
+        std::vector<const char*> pl = ja ? japanese_lines().at("{p}") : en ? kPlaceEn : kPlaceZh;
+        if (!new_year && !ja) for (const char* x : en ? kDayPlaceEn : kDayPlaceZh) pl.push_back(x);
+        for (const char* x : pl) { std::string t = x; if (!new_year && of_new_year(t)) continue; if (lang == "tw") t = trad(t); t.replace(t.find("{p}"), 3, town); out.push_back(t); }
     }
     std::vector<std::string> any;
-    for (const char* x : en ? kAnyEn : kAnyZh) if (new_year || !of_new_year(x)) any.push_back(x);
-    if (!new_year) for (const char* x : en ? kDayEn : kDayZh) any.push_back(x);
+    for (const char* x : ja ? japanese_lines().at("") : en ? kAnyEn : kAnyZh) if (new_year || !of_new_year(x)) any.push_back(x);
+    if (!new_year && !ja) for (const char* x : en ? kDayEn : kDayZh) any.push_back(x);
+    if (lang == "tw") for (auto& x : any) x = trad(x);
     std::rotate(any.begin(), any.begin() + long(size_t(id) % any.size()), any.end());
     out.insert(out.end(), any.begin(), any.end());
     Value lines = Value::array();
