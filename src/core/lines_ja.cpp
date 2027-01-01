@@ -1,5 +1,6 @@
 // lines_ja.cpp — the posters' lines in Japanese, by the scenes of wishes.cpp: written for KairoPhoto, not translated. Of each
 // scene the last is for the New Year. A line may only speak of what its scene surely shows.
+#include "core/journey.hpp"
 #include "core/wishes.hpp"
 
 namespace kp {
@@ -63,5 +64,41 @@ const std::map<std::string, std::vector<const char*>>& japanese_lines() {
         {"{p}", {"{p}と聞くと、まずあの日の光を思い出す。", "{p}は、いまもあの光を取っておいてくれる。", "{p}の風を、新しい年へ。"}},
     };
     return m;
+}
+
+// the journey film's last line (endings.cpp)
+const std::vector<EndingLine>& japanese_endings() {
+    static const std::vector<EndingLine> v = {
+        {"laps", "poetic", "歩いた道をつなぐと、地球を約{laps}周。それでも毎回、ちゃんと帰ってきた。"},
+        {"laps", "poetic", "世界は広いと言うから、ゆっくり行った。気づけば、地球{laps}周ぶん。"},
+        {"far", "poetic", "約{km}キロ。遠くの町が、なつかしい名前になった。"},
+        {"far", "poetic", "約{km}キロ行って、わかった。景色は道の終わりではなく、途中にある。"},
+        {"often", "poetic", "{cities}の街を歩いて、{top}ではいつも、少し長居をした。"},
+        {"often", "poetic", "{top}へ{times}回。いつも、はじめての顔で迎えてくれた。"},
+        {"halves", "poetic", "赤道のこちらから、あちらへ。星は変わっても、好奇心はひとつ。"},
+        {"wide", "poetic", "北は{north}、南は{south}。そのあいだに、晴れの日も、雨の日も。"},
+        {"countries", "poetic", "{countries}の国の夕暮れを、同じ目で、そっと見てきた。"},
+        {"years", "poetic", "{years}年と、{cities}の街。時間は、足あとでも測れる。"},
+        {"years", "poetic", "暦は{years}年めくれても、歩いた道は、地図の上で光っている。"},
+        {"way", "poetic", "{first}から、{last}へ。物語は、まだ途中。"},
+        {"way", "poetic", "{first}が書き出しなら、{last}は読点。まだ句点ではない。"},
+        {"any", "poetic", "歩いた道は、みんな光る。ふり返ったときに、いちばん。"},
+        {"any", "poetic", "地図の線は細いけれど、つないだ日々は長い。"},
+        {"any", "poetic", "遠くがひとつずつ思い出になり、思い出が、また旅へと呼ぶ。"},
+        {"years", "plain", "{years}年、約{km}キロ。また次の駅で。"},
+        {"countries", "plain", "{cities}の街、{countries}の国。よく歩いた。"},
+        {"way", "plain", "{first}から、{last}まで。"},
+        {"any", "plain", "道は長い。ゆっくり行こう。"},
+        {"any", "plain", "行った。見た。覚えている。"},
+        {"far", "playful", "約{km}キロ。靴は、よくがんばりました。"},
+        {"often", "playful", "{top}へ{times}回。そろそろ会員証がほしい。"},
+        {"years", "playful", "{cities}の街を制覇。スーツケースが、休暇を申請しています。"},
+        {"any", "playful", "地球は大きい。休みがあって、よかった。"},
+        {"years", "family", "{years}年のあいだに行った場所へ、もう一度、みんなで行きたい。"},
+        {"countries", "family", "{cities}の街を見て、いちばんいい景色は、いつもとなりにいた。"},
+        {"any", "family", "あなたがいたから、道が旅になった。"},
+        {"any", "family", "いっしょに歩いて、地図が思い出になった。ありがとう。"},
+    };
+    return v;
 }
 }  // namespace kp

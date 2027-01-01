@@ -9,6 +9,7 @@
 <script src="assets/data.js"></script>
 <script src="assets/world.js"></script>
 <script src="assets/lang.js"></script>
+<script src="assets/ending.js"></script>
 <style>
   html, body { margin: 0; background: #0a111d; }
   #root { position: relative; overflow: hidden; background: #0a111d; color: #fff;
@@ -34,6 +35,10 @@
   #title, #end { text-align: center; left: 0; }
   #title .big, #end .big { font-weight: 800; line-height: 1.1; }
   #title .small, #end .small { color: rgba(255,255,255,.75); margin-top: .5em; }
+  .e-serif { font-family: "Noto Serif SC", serif; }
+  .e-it { font-family: "Bodoni Moda", "Noto Serif SC", serif; font-style: italic; }
+  .e-pen { font-family: "Caveat", "Long Cang", cursive; }
+  #last { left: 0; top: 0; overflow: hidden; }
   #end .brand { color: rgba(255,255,255,.5); margin-top: 1.4em; letter-spacing: .5px; }
 </style>
 </head>
@@ -50,6 +55,7 @@
   <div id="label" class="txt"><div class="name"></div><div class="sub"></div><div class="meta"></div></div>
   <div id="title" class="txt"><div class="big"></div><div class="small"></div></div>
   <div id="end" class="txt"><div class="big"></div><div class="small"></div><div class="brand"></div></div>
+  <div id="last"></div>
   {{AUDIO}}
 </div>
 <script>
@@ -121,6 +127,11 @@
   $("end").querySelector(".big").textContent = T(`${J.cities} 个城市 · ${J.countries} 个国家`, `${J.cities} cities · ${J.countries} ${J.countries === 1 ? "country" : "countries"}`);
   $("end").querySelector(".small").textContent = T(`${num(J.pictures)} 张照片 · ${years[0]}–${years[1]}`, `${num(J.pictures)} photos · ${years[0]}–${years[1]}`);
   $("end").querySelector(".brand").textContent = J.brand ? T("用 KairoPhoto 制作", "Made with KairoPhoto") : "";
+  // the ending with a line (ending.js), in place of the numbers alone
+  $("last").style.width = W + "px"; $("last").style.height = H + "px";
+  const layout = { W, H, u, tall, wide };
+  let last = null;
+  const buildEnding = () => { $("last").style.display = "block"; last = J.ending && J.ending.text ? KP_ENDINGS.make($("last"), J, layout) : null; $("last").style.display = "none"; };
   $("barl").textContent = years[0];
   $("barr").textContent = years[1];
 
@@ -222,11 +233,20 @@
     $("cards").appendChild(el);
     return el;
   }));
-  const ready = Promise.all([...document.images].map(img => img.decode().catch(() => {}))).then(() => document.fonts && document.fonts.ready);
+  const ready = Promise.all([...document.images].map(img => img.decode().catch(() => {}))).then(() => document.fonts && document.fonts.ready)
+    .then(async () => {
+      // the line is measured: its typefaces first
+      if (J.ending && document.fonts) for (const f of ['600 40px "Noto Serif SC"', 'italic 600 40px "Bodoni Moda"', '400 40px "Caveat"', '400 40px "Long Cang"']) await document.fonts.load(f, J.ending.text).catch(() => {});
+      buildEnding();
+    });
 
   // ---------------------------------------------------------------- one frame
   function draw(t) {
-    const [cx, cy, w] = inside(camera(t)), h = w * H / W, k = W / w;
+    let [cx, cy, w] = inside(camera(t));
+    const turn = last ? easeIO(ramp(t, J.out_fly, J.out_arrive - J.out_fly)) : 0;
+    if (last) w *= Math.pow(last.place.zoom, turn);
+    const h = w * H / W, k = W / w;
+    if (last) { cx += (.5 - last.place.x) * w * turn; cy += (.5 - last.place.y) * h * turn; }     // the route leaves room for the line
     $("map").setAttribute("viewBox", `${cx - w / 2} ${cy - h / 2} ${w} ${h}`);
     $("borders").setAttribute("stroke-width", 1.1 * u / k);
     const P = (x, y) => [(x - cx) * k + W / 2, (y - cy) * k + H / 2];
@@ -270,7 +290,12 @@
     $("title").style.opacity = tin;
     $("title").style.transform = `translateY(${(1 - easeOut(ramp(t, .15, .6))) * 30 * u}px)`;
     const eo = ramp(t, J.out_arrive - .3, .6);
-    $("end").style.opacity = eo;
+    $("end").style.opacity = last ? 0 : eo;
+    if (last) {
+      const s = t - J.out_arrive, on = s > -.7;
+      $("last").style.display = on ? "block" : "none";
+      if (on) last.draw(s, S.map(q => P(q.x, q.y)));
+    }
     $("end").style.transform = `translateY(${(1 - easeOut(eo)) * 30 * u}px)`;
 
     // the year, and how far through the years we are
@@ -340,6 +365,12 @@
     else e.detail.waitUntil(ready.then(() => draw(t)));
   });
   draw(T0);
+  // the page's preview of the ending: played from the last flight on, again when another one is chosen
+  if (J.preview) {
+    let begin = 0, run = 0;
+    const play = () => { const me = ++run; begin = performance.now(); const step = now => { if (me !== run) return; const t = Math.min(J.duration, J.out_fly - .2 + (now - begin) / 1000); draw(t); if (t < J.duration) requestAnimationFrame(step); }; requestAnimationFrame(step); };
+    window.kpEnding = async (e, at) => { J.ending = e; await ready; for (const f of ['600 40px "Noto Serif SC"', 'italic 600 40px "Bodoni Moda"', '400 40px "Caveat"', '400 40px "Long Cang"']) await document.fonts.load(f, e.text).catch(() => {}); buildEnding(); if (at === "still") { run++; draw(J.duration - .05); } else play(); };
+  }
 })();
 </script>
 </body>

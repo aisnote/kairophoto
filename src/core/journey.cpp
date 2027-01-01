@@ -19,6 +19,7 @@
 
 namespace kp {
 extern const char* kJourneyHtml;
+extern const char* kEndingJs;
 using json::Value;
 
 namespace {
@@ -472,7 +473,7 @@ double fixed_scale(const JourneyFilm& film, double body, double rest) { return f
 // the timing: a title, then for each stop the flight there (longer for a longer way) and a stay; at the end the
 // whole route. Scaled to film.seconds when given. Each stop begins on a frame: the film can be cut there.
 Value timed(const Value& j, const JourneyFilm& film) {
-    const double intro = 1.6, out_fly = 1.8, out_hold = 3.6;
+    const double intro = 1.6, out_fly = 1.8, out_hold = film.ending.empty() ? 3.6 : 7.4;      // time to read the line
     // with photos: the place alone first (0.5 s), the photos coming in one after the other, staying photo_seconds, then
     // going (0.6 s) before the flight (journey.html's timing)
     const double stay = film.photos ? std::clamp(film.photo_seconds, 1.0, 15.0) + 1.1 + 0.18 * 2 : 1.6;
@@ -485,7 +486,7 @@ Value timed(const Value& j, const JourneyFilm& film) {
     }
     double body = 0;
     for (double f : fly) body += f + stay;
-    const double scale = fixed_scale(film, body, intro + out_fly + out_hold);
+    const double scale = fixed_scale(film, body, intro + out_fly + out_hold);      // the stops' times: changed by the ending only when film.seconds is given
     Value data = j, list = Value::array();
     double t = on_frame(intro);
     for (size_t i = 0; i < stops.size(); i++) {
@@ -505,6 +506,8 @@ Value timed(const Value& j, const JourneyFilm& film) {
     data.set("out_arrive", t + out_fly);
     data.set("duration", on_frame(t + out_fly + out_hold));
     data.set("homes", Value::array());           // where one lives stays out of the film's folder
+    data.set("facts", journey_facts(j));
+    if (!film.ending.empty()) data.set("ending", Value::object({{"text", film.ending}, {"template", film.ending_template}}));
     return data;
 }
 
@@ -540,14 +543,15 @@ bool world_map(Library& lib, std::string& world, std::string& error) {          
 bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, const Value& data, double seconds, const std::string& audio, const std::string& world, std::string& error) {
     const std::string sep = platform::native("/"), assets = dir + sep + "assets";
     char dur[32];
-    std::snprintf(dur, sizeof dur, "%.4f", seconds);
+    // whole frames, and a hair more: KairoFrame rounds down, and a part a frame short would put the next ones out of step
+    std::snprintf(dur, sizeof dur, "%.5f", (double(std::llround(seconds * kFps)) + 0.02) / kFps);
     std::string html = replace_all(kJourneyHtml, "{{W}}", std::to_string(film.width));
     html = replace_all(html, "{{H}}", std::to_string(film.height));
     html = replace_all(html, "{{D}}", dur);
     html = replace_all(html, "{{LANG}}", html_lang(film.lang));
     own_fonts(html, film.lang, models_dir(lib) + sep + "fonts", dir);
     html = replace_all(html, "{{AUDIO}}", audio);
-    return write_text(dir + sep + "index.html", html, error) && write_text(assets + sep + "lang.js", lang_js(), error) &&
+    return write_text(dir + sep + "index.html", html, error) && write_text(assets + sep + "lang.js", lang_js(), error) && write_text(assets + sep + "ending.js", kEndingJs, error) &&
            write_text(assets + sep + "data.js", "window.KP_JOURNEY = " + data.dump() + ";\n", error) &&
            write_text(assets + sep + "world.js", "window.KP_WORLD = " + world + ";\n", error);
 }
@@ -566,6 +570,24 @@ std::string film_ffmpeg() {                       // KairoFrame's, else ours
     return !kf.empty() && platform::exists(ff) ? ff : find_tools().ffmpeg;
 }
 }  // namespace
+
+std::string ending_page(Library& lib, const JourneyFilm& film) {
+    std::string html = replace_all(kJourneyHtml, "{{W}}", std::to_string(film.width));
+    html = replace_all(html, "{{H}}", std::to_string(film.height));
+    html = replace_all(html, "{{D}}", "10");
+    html = replace_all(html, "{{LANG}}", html_lang(film.lang));
+    own_fonts(html, film.lang, models_dir(lib) + platform::native("/fonts"), "");
+    return replace_all(html, "{{AUDIO}}", "");
+}
+std::string ending_data(const Value& j, const JourneyFilm& film) {
+    Value data = timed(j, film);
+    data.set("preview", true);
+    return "window.KP_JOURNEY = " + data.dump() + ";\n";
+}
+std::string world_js(Library& lib) {
+    std::string world, err;
+    return world_map(lib, world, err) ? "window.KP_WORLD = " + world + ";\n" : "";
+}
 
 double write_journey_project(Library& lib, const Value& j, const JourneyFilm& film, const Tools& tools, const std::string& dir,
                              std::string& error) {
@@ -702,7 +724,8 @@ bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const s
 }  // namespace
 
 bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tools& tools, const std::string& work, const std::string& out,
-               const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error) {
+               const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error,
+               const std::string& before) {
     namespace fs = std::filesystem;
     const std::string sep = platform::native("/"), kf = find_kairoframe(), ff = film_ffmpeg();
     if (kf.empty()) { error = "KairoFrame is not installed (it renders the film): https://github.com/aisnote/kairoframe"; return false; }
@@ -730,7 +753,36 @@ bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tool
     const char* crf = seconds > 300 ? "25" : "21";                       // a long film: smaller, it is to be sent to a phone
     const auto from_of = [&](size_t i) { return i == 0 ? 0.0 : i >= n ? seconds : data["stops"].items()[i]["s"].num(); };
     std::string got, parts;
-    for (size_t from = 0; from < n; from += each) {
+    size_t start = 0;
+    if (!before.empty() && n > each) {
+        // the film until its last part begins, cut there: each part begins with a key frame
+        start = (n - 1) / each * each;
+        const std::string head = work + sep + "head-0.mp4";
+        if (!platform::exists(head)) {
+            const std::string at = std::to_string(std::llround(from_of(start) * kFps));        // by the frame's number: times may be off by a frame
+            if (!platform::run({ff, "-hide_banner", "-loglevel", "error", "-y", "-i", before, "-map", "0:v", "-c", "copy", "-f", "segment", "-segment_frames", at, "-reset_timestamps", "1", work + sep + "cut-%d.mp4"}, got, 60 * 60 * 1000, error, stop) ||
+                !platform::exists(work + sep + "cut-1.mp4")) return stopped() ? false : failed("the film before could not be taken apart", got);
+            std::error_code ec;
+            fs::rename(path_of(work + sep + "cut-0.mp4"), path_of(head), ec);
+            if (ec) { error = "cannot write " + head; return false; }
+            platform::remove_file(work + sep + "cut-1.mp4");
+        }
+        // as long as it must be? If not (another program made the film, or other options), the whole film is made
+        std::string probe = ff, e;
+        probe.replace(probe.rfind("ffmpeg"), 6, "ffprobe");
+        if (!platform::run({probe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", head}, got, 10 * 60 * 1000, e, stop) ||
+            std::atoll(got.c_str()) != std::llround(from_of(start) * kFps)) {
+            if (stopped()) return false;
+            lib.log("journey", before, "its ending cannot be changed alone: the film is made as a whole");
+            platform::remove_file(head);
+            start = 0;
+        } else {
+            parts = "file 'head-0.mp4'\n";
+            p.part = p.parts - 1;
+            p.made = from_of(start);
+        }
+    }
+    for (size_t from = start; from < n; from += each) {
         const size_t to = std::min(n, from + each);
         const double t0 = from_of(from), t1 = from_of(to);
         char name[32];

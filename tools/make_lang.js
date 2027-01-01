@@ -31,7 +31,7 @@ function literal(s, p) {          // a string at p: its text, with ${...} as {0}
 const texts = new Set(), bare = s => s.replace(/^\s*\/\/.*$/gm, "").replace(/([;{},)])\s*\/\/ .*$/gm, "$1");
 const page = read("src/web/index.html"), script = page.slice(page.indexOf("<script>"));
 // every string with Chinese in it, of the scripts; the rest of the page: its text and titles
-for (const s of [script, read("src/web/card.js"), read("src/web/journey.html").split("<script>").slice(1).join("")]) {
+for (const s of [script, read("src/web/card.js"), read("src/web/ending.js"), read("src/web/journey.html").split("<script>").slice(1).join("")]) {
   const b = bare(s); let p = 0;
   const walk = (b, from, to) => { for (let k = from; k < to; k++) if ('"`\''.includes(b[k])) { if (b[k] === "'" && /\w/.test(b[k - 1] || "")) continue; let l; try { l = literal(b, k); } catch (e) { continue; } if (!l || l.end > to + 1) continue; const inner = b.slice(k + 1, l.end - 1);
     if (b[k] === "`" && inner.includes("${")) { const call = /\b(T|t)\($/.test(b.slice(Math.max(0, k - 8), k)); if (call && HAN.test(l.text)) texts.add(l.text); walk2(inner); } else if (HAN.test(l.text)) texts.add(l.text); k = l.end - 1; } };
@@ -50,7 +50,7 @@ const text = {}; for (const s of [...texts].sort()) text[s] = full(s).replace(/â
 let chars = ""; const one = new Map();
 for (const a of new Set([...st.keys(), ...va.keys()])) if ([...a].length === 1) { const b = full(a); if (b !== a && [...b].length === 1) { chars += a + b; one.set(a, b); } }
 const byChar = s => [...s].map(c => one.get(c) || c).join(""), lines = [];
-for (const f of ["src/core/wishes.cpp", "src/core/everyday.cpp"]) for (const m of bare(read(f)).matchAll(/"((?:[^"\\]|\\.)*)"/g)) if (HAN.test(m[1]) && m[1].length > 6) lines.push(m[1]);
+for (const f of ["src/core/wishes.cpp", "src/core/everyday.cpp", "src/core/endings.cpp"]) for (const m of bare(read(f)).matchAll(/"((?:[^"\\]|\\.)*)"/g)) if (HAN.test(m[1]) && m[1].length > 6) lines.push(m[1]);
 const phrases = new Map(Object.entries(OWN).filter(([a, b]) => byChar(a) !== b && lines.some(l => l.includes(a))));
 for (const l of lines) { const cut = []; round(st, l, cut); for (const [a] of cut) if ([...a].length > 1 && full(a) !== byChar(a)) phrases.set(a, full(a)); }
 const longest = () => Math.max(2, ...[...phrases.keys()].map(k => k.length));

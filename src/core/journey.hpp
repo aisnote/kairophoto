@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <vector>
 #include "core/analyze.hpp"
 #include "core/library.hpp"
 #include "json/json.hpp"
@@ -33,6 +34,14 @@ struct JourneyOptions {
 //  located (of them with a place), cities, countries}
 json::Value journey(Library& lib, const JourneyOptions& o);
 
+// What the way adds up to: {stops, cities, countries, years_text, years (from the first to the last), km (stop to stop, in
+// straight lines), first, last, north, south, top {place, place_en, lat}, top_times}
+json::Value journey_facts(const json::Value& journey);
+// Lines that sum it up, those that say most about this way first. style: poetic ("" too), plain, playful, family
+std::vector<std::string> journey_endings(const json::Value& facts, const std::string& lang, const std::string& style);
+struct EndingLine { const char* kind; std::string style; const char* text; };
+const std::vector<EndingLine>& japanese_endings();       // lines_ja.cpp
+
 struct JourneyFilm {
     std::string lang = "zh";     // zh | tw | ja | en
     int width = 1080, height = 1920;
@@ -40,6 +49,8 @@ struct JourneyFilm {
     bool photos = true;          // the stops' photos on cards
     double photo_seconds = 3;    // how long the photos stay whole at a stop (the place alone before, their fading after)
     bool brand = true;           // "KairoPhoto" at the end
+    std::string ending;          // the line that sums the way up at the end ("": only the numbers)
+    std::string ending_template = "star";         // one of ending.js's: star, letter
     std::string music;           // an audio file played under the film, faded in and out ("": none)
     bool sounds = true;          // a soft whoosh for each flight, a soft pop for each photo (models/sounds)
 };
@@ -64,6 +75,15 @@ std::string find_kairoframe();
 // with the same journey and film. poster: a picture of the last frame (PNG, and a small .jpg beside it; "": none).
 struct FilmProgress { int part = 0, parts = 0; double made = 0, fresh = 0, seconds = 0; bool sound = false; };   // made: seconds of film there; fresh: of them by this run
 bool make_film(Library& lib, const json::Value& journey, const JourneyFilm& film, const Tools& tools, const std::string& work, const std::string& out,
-               const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error);
+               const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error,
+               const std::string& before = "");
+// before: an earlier film of the same journey and options but for its ending: only the last part is made, the rest is taken
+// from it as it is.
+
+// The ending as a page of its own, played in a browser (the preview; its parts are asked for beside it): index.html, and
+// assets/data.js. window.kpEnding({text, template}) shows another one at once.
+std::string ending_page(Library& lib, const JourneyFilm& film);
+std::string ending_data(const json::Value& journey, const JourneyFilm& film);
+std::string world_js(Library& lib);
 
 }  // namespace kp

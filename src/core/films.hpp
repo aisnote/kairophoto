@@ -1,5 +1,6 @@
 // films.hpp — the journey films of the web page: made one after the other in the background, kept with what they were made
-// from until deleted. In <catalogue>/journey/: <id>.mp4, .png, .jpg (its picture), .json (this record), and while it is
+// from until deleted. In <catalogue>/journey/: <id>.mp4, .png, .jpg (its picture), .json (this record),
+// .journey (the stops and photos it was made from), and while it is
 // made the folder <id>/ with the parts finished so far: a film that was being made when the program ended goes on from there.
 #pragma once
 #include <atomic>
@@ -30,8 +31,11 @@ public:
     int64_t count();
     // options: as journey_options(), and lang, size, photos, photo_seconds, music, sounds
     json::Value add(const json::Value& options);
+    // ending {text ("": chosen here), style, template, off}: another ending for a film that is there, the rest of it untouched.
     // stop: what is done is kept; go_on: a stopped or failed one from where it was; remake: with today's photos, the film
     // there stays until the new one is ready; rename {title}; delete: for good. Throws std::runtime_error.
+    json::Value endings(const std::string& id, const std::string& style);        // {facts, lines[]}
+    std::string ending_file(const std::string& id, const std::string& name);      // the preview's index.html, data.js, world.js; "": none
     json::Value act(const std::string& id, const std::string& action, const json::Value& body);
 
 private:
@@ -39,6 +43,7 @@ private:
     void make(const std::string& id);
     void save(const std::string& id);            // mu_ held
     json::Value shown(const std::string& id);    // mu_ held
+    json::Value journey_of(const std::string& id);          // the stops a film was made from; null: not kept
     void remove_files(const std::string& id);
     std::string at(const std::string& id, const std::string& ext = "") const { return dir_ + id + ext; }
 

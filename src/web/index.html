@@ -58,6 +58,18 @@ main { padding:12px 16px 60px; }
 .film .dim { color:var(--dim); font-size:13px; }
 .film .fbad { color:var(--warn); font-size:13px; overflow-wrap:anywhere; }
 .film .row button { padding:7px 12px; }
+.film .fend { font-size:14px; line-height:1.5; border-left:3px solid var(--acc); padding-left:10px; white-space:pre-wrap; }
+#ending { position:fixed; inset:0; background:var(--bg); display:none; z-index:25; overflow:auto; padding:12px 16px 24px; }
+#ending.on { display:block; }
+#ending .box { max-width:460px; margin:0 auto; }
+#ending .top { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+#ending .top b { flex:1; font-size:17px; }
+#eview { overflow:hidden; border-radius:8px; background:#0a111d; margin:0 auto; position:relative; }
+#eview iframe { position:absolute; left:0; top:0; }
+#ending .row { margin-top:12px; }
+#ending .row .chip { margin:0; }
+#etext { width:100%; box-sizing:border-box; margin-top:12px; font:inherit; font-size:16px; line-height:1.5; padding:9px 11px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; resize:vertical; }
+#ending .hint { color:var(--dim); font-size:13px; margin-top:10px; }
 .film details summary { cursor:pointer; font-size:13px; color:var(--dim); }
 .film .fplaces { margin-top:6px; line-height:1.6; max-height:220px; overflow:auto; }
 .film .jobbar { height:5px; border-radius:3px; background:var(--line); overflow:hidden; margin-top:6px; }
@@ -296,6 +308,12 @@ select { max-width:100%; }
   <div class="row"><input type="text" id="ccap" maxlength="120"><button id="cnext">换一句</button></div>
   <div class="row"><label class="dim"><input type="checkbox" id="cplace" checked> <span id="cplacet">地点和日期</span></label><span style="flex:1"></span>
     <button class="primary" id="cmake">生成高清</button><a id="csave"><button class="primary" id="csavet">下载</button></a></div></div></div>
+<div id="ending"><div class="box"><div class="top"><b>改结尾</b><button id="eplay">再播一遍</button><button id="eclose">关闭</button></div>
+  <div id="eview"><iframe id="eframe" title="预览"></iframe></div>
+  <div class="row" id="etmpl"></div><div class="row" id="estyle"></div>
+  <textarea id="etext" rows="3" maxlength="160"></textarea>
+  <div class="row"><button id="enext">换一句</button><span style="flex:1"></span><button class="primary" id="euse">用这个结尾</button></div>
+  <div class="hint">只重做最后一段，前面的画面不变。可以直接改成自己的话。</div></div></div>
 <div id="ppick"><div class="bar"><input type="search" id="pq" enterkeyhint="search"><button id="pqclose">取消</button></div><div id="pgrid"></div></div>
 <div id="ask"><div class="box"><div class="msg" id="askmsg"></div>
   <label><input type="checkbox" id="asknever"><span id="asknevert">以后不再提醒</span></label>
@@ -964,6 +982,7 @@ const phone = matchMedia("(max-width: 760px)");
   $("fs").title = "Drag to scroll fast";
   $("asknevert").textContent = "Don't ask again"; $("askno").textContent = "Cancel"; $("askok").textContent = "OK";
   $("trashaskt").textContent = "Ask before moving to trash";
+  { const b = $("ending"); b.querySelector("b").textContent = "Change the ending"; $("eplay").textContent = "Play again"; $("eclose").textContent = "Close"; $("enext").textContent = "Another"; $("euse").textContent = "Use this ending"; b.querySelector(".hint").textContent = "Only the last part is made again; the pictures before stay as they are. Write your own words if you like."; $("eframe").title = "Preview"; }
   $("srclink").textContent = "Source · AGPL"; $("scan").textContent = "Scan"; $("scan").title = "Look for new and changed photos";
 })();
 // "move to trash" asks first unless the person ticked "don't ask again" (kept on this device); the filters panel
@@ -1123,6 +1142,7 @@ async function renderActions() {
 // The journey films (#v=films): the trips of the last years as an animated map (MP4), made on the computer by KairoFrame, one
 // after the other. The page only asks for them and shows how it goes (/api/films): closing or reloading it changes nothing.
 let filmTimer = 0;
+const STYLES = [["poetic", "诗意", "poetic"], ["plain", "简洁", "plain"], ["playful", "俏皮", "playful"], ["family", "写给家人", "for the family"]], ENDINGS = [["star", "星图", "Starmap"], ["letter", "信笺", "Letter"]];      // ending.js
 function journeyPanel(a) {
   a.innerHTML = `<p><b>${T("旅程视频", "Journey film")}</b> · ${T("把过去几年去过的地方做成一段地图动画（MP4），可以发到社交媒体。",
                      "The places of the last years as an animated map (MP4), to share on social media.")}</p>` +
@@ -1139,6 +1159,8 @@ function journeyPanel(a) {
     `<label class="dim"><input type="checkbox" id="jhome" checked> ${T("隐藏常住地", "Hide where I live")}</label>` +
     `<select id="jpsec" title="${T("每站照片停留多久", "How long the photos stay at each stop")}">` +
       [2, 3, 4, 5, 6].map(s => `<option value="${s}">${T(`照片停留 ${s} 秒`, `Photos ${s} s`)}</option>`).join("") + `</select>` +
+    `<select id="jend" title="${T("最后的一句话", "The line at the end")}">` + STYLES.map(s => `<option value="${s[0]}">${T("结尾：", "Ending: ")}${T(s[1], s[2])}</option>`).join("") + `<option value="off">${T("结尾：只有数字", "Ending: numbers only")}</option></select>` +
+    `<select id="jendt" title="${T("结尾的画面", "How the ending looks")}">` + ENDINGS.map(s => `<option value="${s[0]}">${T(s[1], s[2])}</option>`).join("") + `</select>` +
     `<select id="jmusic" title="${T("背景音乐", "Music")}"><option value="">${T("无背景音乐", "No music")}</option></select>` +
     `<input type="file" id="jfile" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus" style="display:none">` +
     `<label class="dim" title="${T("飞往下一站时的“嗖”、照片出现时的轻响", "A whoosh for each flight, a soft pop for each photo")}"><input type="checkbox" id="jsounds" checked> ${T("音效", "Sounds")}</label>` +
@@ -1151,7 +1173,7 @@ function journeyPanel(a) {
   $("jfrom").value = ym(new Date(now.getFullYear() - 5, now.getMonth(), 1));
   $("jto").value = ym(now);
   $("jpsec").value = "3";
-  for (const id of ["jstops", "jspan", "jsize", "jfrom", "jto", "jpsec"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
+  for (const id of ["jstops", "jspan", "jsize", "jfrom", "jto", "jpsec", "jend", "jendt"]) try { const v = localStorage.getItem("kp." + id); if (v) $(id).value = v; } catch (e) {}
   if (!$("jspan").value) $("jspan").value = "60";
   if (!$("jstops").value) $("jstops").value = "pick";
   if (!$("jpsec").value) $("jpsec").value = "3";             // a value from before (or none): the default
@@ -1179,6 +1201,11 @@ function journeyPanel(a) {
   };
   plan();
   $("jhome").onchange = plan;
+  if (!$("jend").value) $("jend").value = "poetic";
+  if (!$("jendt").value) $("jendt").value = "star";
+  const showEnd = () => { $("jendt").style.display = $("jend").value === "off" ? "none" : ""; };
+  showEnd();
+  for (const id of ["jend", "jendt"]) $(id).onchange = () => { showEnd(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
   for (const id of ["jstops", "jspan", "jsize", "jfrom", "jto", "jpsec"]) $(id).onchange = () => { showCustom(); plan(); try { localStorage.setItem("kp." + id, $(id).value); } catch (e) {} };
   $("jphotos").onchange = () => { $("jnopeople").disabled = $("jpsec").disabled = !$("jphotos").checked; plan(); };
   // the music: what comes with kairophoto (CC0), or a file from this phone or computer (sent to the computer, kept there)
@@ -1218,7 +1245,8 @@ function journeyPanel(a) {
     $("jgo").disabled = true;
     try {
       await api("/api/films", { ...when(), ...which(), size:$("jsize").value, lang:LANG, photos:$("jphotos").checked, show_home:!$("jhome").checked,
-                                with_people:!$("jnopeople").checked, music:$("jmusic").value, sounds:$("jsounds").checked, photo_seconds:+$("jpsec").value });
+                                with_people:!$("jnopeople").checked, music:$("jmusic").value, sounds:$("jsounds").checked, photo_seconds:+$("jpsec").value,
+                                ending:$("jend").value === "off" ? { off:true } : { style:$("jend").value, template:$("jendt").value } });
       $("jout").innerHTML = "";
       await loadFilms();
       const first = $("films").firstElementChild; if (first) first.scrollIntoView({ block:"nearest", behavior:"smooth" });
@@ -1230,7 +1258,8 @@ const lengthText = s => { s = Math.round(s); return s < 60 ? T(`${s} 秒`, `${s}
 // the list: each film's card is drawn again only when something about it changed (one may be playing); how far it is, in place
 function filmHow(f) {
   if (f.state === "queued") return [T("排队中，前面的做完就开始", "Waiting for the one before it"), 0];
-  if (f.stage === "choosing") return [f.parts ? T(`正在挑选照片：第 ${f.part + 1} / ${f.parts} 站`, `Choosing photos: stop ${f.part + 1} of ${f.parts}`) : T("正在找出所有站点…", "Finding the stops…"), 0];
+  if (f.stage === "choosing" && f.job !== "ending") return [f.parts ? T(`正在挑选照片：第 ${f.part + 1} / ${f.parts} 站`, `Choosing photos: stop ${f.part + 1} of ${f.parts}`) : T("正在找出所有站点…", "Finding the stops…"), 0];
+  if (f.job === "ending" && f.stage !== "sound") return [T("正在做新的结尾…", "Making the new ending…"), 50];
   if (f.stage === "sound") return [T("正在配音乐和音效…", "Adding the music and sounds…"), 99];
   const pct = f.seconds ? Math.min(99, Math.floor(f.made_s * 100 / f.seconds)) : 0;
   const left = f.new_s > 0 ? (f.now_ms - f.render_ms) / f.new_s * (f.seconds - f.made_s) : 0;
@@ -1246,13 +1275,49 @@ function filmCard(f) {
   const wide = { "1920x1080":"16/9", "1080x1080":"1/1" }[o.size] || "9/16";
   return (f.video ? `<video src="${f.video}" poster="${f.thumb}" style="aspect-ratio:${wide}" preload="none" controls playsinline></video>` : "") +
     `<div class="ft"><b>${esc(title)}</b><div class="dim">${esc(facts)}</div>` +
+    (f.ending ? `<div class="fend">${esc(f.ending.text)}</div>` : "") +
     (busy ? `<div class="fhow"><span></span><div class="jobbar"><i></i></div></div>` : "") +
     (f.state === "failed" ? `<div class="fbad">${f.video ? T("重新生成没有成功，原来的视频还在：", "Making it again failed, the film from before is still here: ") : T("没有做成：", "Not made: ")}${esc(f.error)}</div>` : "") +
     (f.state === "stopped" ? `<div class="dim">${T("已停止，做好的部分还留着，可以接着做。", "Stopped. The parts made so far are kept: it can go on.")}</div>` : "") +
     (f.stops ? `<details><summary>${T("看有哪些站点", "Its stops")}</summary><div class="dim fplaces"></div></details>` : "") +
     `<div class="row">` + (f.video ? `<a href="${f.video}&download=1"><button class="primary">${T("下载视频", "Download the film")}</button></a><a href="${f.poster}&download=1"><button>${T("下载封面图", "Download its picture")}</button></a>` : "") +
-    (busy ? b("stop", T("停止", "Stop")) : (f.state === "stopped" || f.state === "failed" ? b("go_on", T("接着做", "Go on"), f.video ? "" : "primary") : "") + b("remake", T("重新生成", "Make again"))) +
+    (f.can_end && !busy ? b("ending", T("改结尾", "Change the ending")) : "") + (busy ? b("stop", T("停止", "Stop")) : (f.state === "stopped" || f.state === "failed" ? b("go_on", T("接着做", "Go on"), f.video ? "" : "primary") : "") + b("remake", T("重新生成", "Make again"))) +
     b("rename", T("改名", "Rename")) + b("delete", T("删除", "Delete"), "danger") + `</div></div>`;
+}
+// another ending for a film: its line, in a style or one's own words, and how it looks; played live as it will be
+function openEnding(f) {
+  let style = (f.ending && f.ending.style) || "poetic", tmpl = (f.ending && f.ending.template) || "star", lines = [], at = -1, ready = false, timer = 0;
+  const frame = $("eframe"), [w, h] = ((f.options && f.options.size) || "1080x1920").split("x").map(Number);
+  const say = () => $("etext").value.trim();
+  const show = () => { if (ready && say()) frame.contentWindow.kpEnding({ text:say(), template:tmpl }); $("euse").disabled = !say(); };
+  const chips = () => {
+    $("etmpl").innerHTML = ENDINGS.map(s => `<span class="chip${s[0] === tmpl ? " on" : ""}" data-v="${s[0]}">${T(s[1], s[2])}</span>`).join("");
+    $("estyle").innerHTML = STYLES.map(s => `<span class="chip${s[0] === style ? " on" : ""}" data-v="${s[0]}">${T(s[1], s[2])}</span>`).join("");
+  };
+  const next = async fresh => {
+    if (fresh) { lines = []; at = -1; try { lines = (await api(`/api/films/${f.id}/endings?style=${style}`)).lines; } catch (e) { toast(e.message); return; } }
+    if (!lines.length) return;
+    at = (at + 1) % lines.length; if (lines.length > 1 && lines[at] === say()) at = (at + 1) % lines.length;
+    $("etext").value = lines[at]; show();
+  };
+  $("etext").value = (f.ending && f.ending.text) || ""; chips(); $("euse").disabled = !say();
+  // the page is as large as the film, shown smaller
+  const k = Math.min($("ending").querySelector(".box").clientWidth || 360, innerWidth - 32, innerHeight * .5 * w / h) / w;
+  frame.style.cssText = `width:${w}px;height:${h}px;transform:scale(${k});transform-origin:0 0;border:0`;
+  $("eview").style.cssText = `width:${w * k}px;height:${h * k}px`;
+  frame.onload = () => { if (!frame.contentWindow.kpEnding) return; ready = true; if (say()) show(); else next(true); };
+  $("ending").classList.add("on");
+  frame.src = `/film-end/${f.id}/?${Date.now()}`;
+  $("etmpl").onclick = e => { const c = e.target.closest(".chip"); if (c) { tmpl = c.dataset.v; chips(); show(); } };
+  $("estyle").onclick = e => { const c = e.target.closest(".chip"); if (c) { style = c.dataset.v; chips(); next(true); } };
+  $("enext").onclick = () => next(!lines.length);
+  $("etext").oninput = () => { $("euse").disabled = !say(); clearTimeout(timer); timer = setTimeout(show, 700); };
+  $("eplay").onclick = show;
+  $("eclose").onclick = () => { clearTimeout(timer); $("ending").classList.remove("on"); frame.onload = null; frame.src = "about:blank"; };
+  $("euse").onclick = async () => {
+    $("euse").disabled = true;
+    try { await api("/api/films/" + f.id, { action:"ending", text:say(), style, template:tmpl }); $("eclose").onclick(); await loadFilms(); } catch (e) { toast(e.message); $("euse").disabled = false; }
+  };
 }
 async function loadFilms() {
   clearTimeout(filmTimer);
@@ -1265,7 +1330,7 @@ async function loadFilms() {
   const there = new Map([...box.children].map(e => [e.dataset.id, e]));
   let before = null;
   for (const f of r.films) {
-    const sign = JSON.stringify([f.state, f.video, f.title, f.error, f.stops, f.seconds && f.state === "done"]);
+    const sign = JSON.stringify([f.state, f.video, f.title, f.error, f.stops, f.ending, f.can_end, f.seconds && f.state === "done"]);
     let e = there.get(f.id);
     there.delete(f.id);
     if (!e) { e = document.createElement("div"); e.className = "film"; e.dataset.id = f.id; }
@@ -1285,6 +1350,7 @@ async function loadFilms() {
 $("content").addEventListener("click", async e => {
   const b = e.target.closest("[data-film]"); if (!b) return;
   const card = b.closest(".film"), f = card.film, act = b.dataset.film, body = { action:act };
+  if (act === "ending") { openEnding(f); return; }
   if (act === "delete" && !confirm(T("删除这个视频？文件会从电脑上永久删除，照片不受影响。", "Delete this film? Its file is deleted from the computer for good; the photos are not touched."))) return;
   if (act === "remake" && !confirm(f.video ? T("按原来的选项重新生成？会用上新加的照片。新的做好之前，原来的视频还在。", "Make it again with the same choices, and the photos added since? The film there stays until the new one is ready.") : T("从头开始重新生成？", "Make it again from the beginning?"))) return;
   if (act === "rename") { const t = prompt(T("视频的名字（留空用默认的）", "The film's name (empty: the usual one)"), f.title || ""); if (t === null) return; body.title = t.trim(); }
@@ -1778,6 +1844,7 @@ $("next").onclick = () => { if (cur + 1 >= items.length && !flat) more().then(()
 document.addEventListener("keydown", e => {
   if ($("ppick").classList.contains("on")) { if (e.key === "Escape") $("pqclose").onclick(); return; }
   if ($("poster").classList.contains("on")) { if (e.key === "Escape") $("pclose").onclick(); return; }
+  if ($("ending").classList.contains("on")) { if (e.key === "Escape") $("eclose").onclick(); return; }
   if ($("card").classList.contains("on")) { if (e.key === "Escape") $("cclose").onclick(); return; }
   if (cur < 0 || $("ask").classList.contains("on")) return;
   if (e.key === "Escape") closeView();

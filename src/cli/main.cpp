@@ -297,8 +297,8 @@ int cmd_events(int argc, char** argv) {
 
 // the journey film: the stops of the last years; with --video, rendered by KairoFrame
 int cmd_journey(int argc, char** argv) {
-    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video", "music", "photo-seconds"},
-                   {"all", "show-home", "with-people", "no-photos", "no-brand", "no-sounds"});
+    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video", "music", "photo-seconds", "ending", "ending-style", "ending-template"},
+                   {"endings", "all", "show-home", "with-people", "no-photos", "no-brand", "no-sounds"});
     Library lib = open_library(a);
     if (a.get("music") == "list") {                    // the music that comes with kairophoto
         const Value list = journey_music(lib);
@@ -324,6 +324,18 @@ int cmd_journey(int argc, char** argv) {
     t += std::to_string(j["stops"].size()) + " stops (" + std::to_string(j["found"].integer()) + " found) " + j["from"].str() + " .. " + j["to"].str() +
          ", " + std::to_string(j["cities"].integer()) + " cities, " + std::to_string(j["countries"].integer()) + " countries" +
          (o.hide_home ? "; where you live is left out (--show-home keeps it)" : "") + "\n";
+    const std::string ending_lang = a.get("lang", "zh"), style = a.get("ending-style", "poetic");
+    if (!known_lang(ending_lang)) throw Usage("--lang zh, tw, ja or en");
+    if (style != "poetic" && style != "plain" && style != "playful" && style != "family") throw Usage("--ending-style poetic, plain, playful or family");
+    const Value facts = journey_facts(j);
+    const auto endings = journey_endings(facts, ending_lang, style);
+    if (a.has("endings")) {                            // what the way adds up to, and lines that say it
+        Value lines = Value::array();
+        std::string u;
+        for (auto& x : endings) { lines.push(x); u += x + "\n"; }
+        emit(Value::object({{"facts", facts}, {"lines", lines}}), u);
+        return 0;
+    }
     if (!a.has("video") && !a.has("project")) {
         emit(j, t + "kairophoto journey --video journey.mp4 makes the film (KairoFrame renders it)\n");
         return 0;
@@ -344,6 +356,10 @@ int cmd_journey(int argc, char** argv) {
         film.photo_seconds = std::strtod(v.c_str(), &end);
         if (end == v.c_str() || *end || film.photo_seconds < 1 || film.photo_seconds > 15) throw Usage("--photo-seconds: 1 to 15, like 3 or 2.5");
     }
+    film.ending = a.has("ending") ? a.get("ending") : endings.empty() ? "" : endings[0];
+    if (film.ending == "none") film.ending.clear();
+    film.ending_template = a.get("ending-template", "star");
+    if (film.ending_template != "star" && film.ending_template != "letter") throw Usage("--ending-template star or letter");
     if (a.has("music")) {
         film.music = journey_music_file(lib, a.get("music"));
         if (film.music.empty()) throw Usage("--music: one of `kairophoto journey --music list`, or an audio file (mp3, m4a, wav, ogg, flac)");
@@ -791,6 +807,7 @@ const Command kCommands[] = {
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--all] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|tw|ja|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
+     "                   [--ending TEXT|none] [--ending-style poetic|plain|playful|family] [--ending-template star|letter]; --endings: the lines to choose from\n"
      "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
      "  --from/--to: whole months (2021-03) or years (2021), both included; without --to: up to this month\n"

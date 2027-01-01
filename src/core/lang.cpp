@@ -130,8 +130,8 @@ void own_fonts(std::string& html, const std::string& lang, const std::string& fo
     for (auto& f : faces) {
         const std::string from = fonts + platform::native("/") + f.file + ".woff2";
         if (fonts.empty() || html.find("\"" + std::string(f.family) + "\"") == std::string::npos || !platform::exists(from)) continue;
-        if (css.empty() && !platform::make_dirs(dir + platform::native("/fonts"))) return;
-        link_file(from, dir + platform::native("/fonts/") + f.file + ".woff2");
+        if (!dir.empty() && css.empty() && !platform::make_dirs(dir + platform::native("/fonts"))) return;
+        if (!dir.empty()) link_file(from, dir + platform::native("/fonts/") + f.file + ".woff2");
         css += "  @font-face { font-family: \"" + std::string(f.family) + "\"; src: url(fonts/" + f.file + ".woff2) format(\"woff2\"); font-weight: 100 900; font-style: " + f.style + "; }\n";
     }
     const size_t p = html.find("<style>\n");

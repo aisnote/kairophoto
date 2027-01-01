@@ -13,6 +13,7 @@ std::string place_text(const std::string& lang, const std::string& zh, const std
 std::string say(const std::string& lang, const std::string& zh, const std::string& en, const std::string& ja);
 // A page for KairoFrame names its typefaces as Google Fonts does; those that come with kairophoto (fonts: models/fonts) are
 // put into dir/fonts and declared, the language's own in place of the Chinese ones: nothing to fetch, and right for it.
+// dir "": only declared (a page served beside them).
 void own_fonts(std::string& html, const std::string& lang, const std::string& fonts, const std::string& dir);
 void link_file(const std::string& from, const std::string& to);   // a hard link where the disk allows it, else a copy
 }  // namespace kp

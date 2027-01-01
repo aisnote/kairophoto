@@ -22,6 +22,7 @@
 
 namespace kp {
 extern const char* kCardJs;
+extern const char* kEndingJs;
 using json::Value;
 
 static bool same_secret(const std::string& a, const std::string& b) {
@@ -465,6 +466,22 @@ int serve(Library& lib, const ServeOptions& opt) {
     svr.Get(R"(/api/films/(journey-[0-9x-]+))", [&](const httplib::Request& req, httplib::Response& res) {
         const Value v = films.get(req.matches[1].str());
         if (v.is_null()) send_json(res, Value::object({{"error", "no such film"}}), 404); else send_json(res, v);
+    });
+    // another ending: GET /api/films/<id>/endings?style=poetic|plain|playful|family: {facts, lines[]}; the preview: a page at
+    // /film-end/<id>/ (see ending_page())
+    svr.Get(R"(/api/films/(journey-[0-9x-]+)/endings)", [&](const httplib::Request& req, httplib::Response& res) {
+        try { send_json(res, films.endings(req.matches[1].str(), req.get_param_value("style"))); }
+        catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
+    });
+    svr.Get(R"(/film-end/(journey-[0-9x-]+)/(?:assets/|fonts/)?([a-z0-9.-]*))", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string id = req.matches[1].str(), name = req.matches[2].str();
+        res.set_header("Cache-Control", name == "world.js" ? "private, max-age=3600" : "no-store");
+        if (name.size() > 6 && name.compare(name.size() - 6, 6, ".woff2") == 0) { res.set_redirect("/fonts/" + name); return; }
+        if (name == "lang.js") { res.set_content(lang_js(), "text/javascript; charset=utf-8"); return; }
+        if (name == "ending.js") { res.set_content(kEndingJs, "text/javascript; charset=utf-8"); return; }
+        const std::string s = name.empty() || name == "data.js" || name == "world.js" ? films.ending_file(id, name.empty() ? "index.html" : name) : "";
+        if (s.empty()) { res.status = 404; return; }
+        res.set_content(s, name.empty() ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8");
     });
     svr.Post(R"(/api/films/(journey-[0-9x-]+))", [&](const httplib::Request& req, httplib::Response& res) {
         try { const Value b = Value::parse(req.body); send_json(res, films.act(req.matches[1].str(), b["action"].str(), b)); }
