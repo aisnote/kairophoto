@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <map>
 #include <set>
@@ -359,7 +361,7 @@ int cmd_journey(int argc, char** argv) {
     film.ending = a.has("ending") ? a.get("ending") : endings.empty() ? "" : endings[0];
     if (film.ending == "none") film.ending.clear();
     film.ending_template = a.get("ending-template", "star");
-    if (film.ending_template != "star" && film.ending_template != "letter") throw Usage("--ending-template star or letter");
+    if (!known_ending(lib, film.ending_template)) throw Usage("--ending-template: one of `kairophoto films templates`");
     if (a.has("music")) {
         film.music = journey_music_file(lib, a.get("music"));
         if (film.music.empty()) throw Usage("--music: one of `kairophoto journey --music list`, or an audio file (mp3, m4a, wav, ogg, flac)");
@@ -393,6 +395,116 @@ int cmd_journey(int argc, char** argv) {
     j.set("seconds", seconds);
     emit(j, t);
     return 0;
+}
+
+// the journey films that the web page keeps: asked of its program, which makes them
+int cmd_films(int argc, char** argv) {
+    Args a = parse(argc, argv, {"port", "text", "style", "template", "size", "at", "o", "years", "months", "from", "to", "min", "max", "lang", "music", "photo-seconds", "title"},
+                   {"none", "wait", "all", "show-home", "with-people", "no-photos", "no-sounds"});
+    const std::string what = a.pos.empty() ? "list" : a.pos[0], id = a.pos.size() > 1 ? a.pos[1] : "";
+    Library lib = open_library(a);
+    const int port = int(a.num("port", 8642));
+    auto one = [&](const Value& f) {
+        return f["id"].str() + "  " + f["state"].str() + "  " + (f["title"].str().empty() ? f["years_text"].str() : f["title"].str()) + "  " + std::to_string(f["stops"].integer()) + " stops" +
+               (f["ending"]["text"].str().empty() ? "" : "  \"" + f["ending"]["text"].str() + "\"") + (f["can_end"].boolean() ? "" : "  (its ending cannot be changed: make it again)") + "\n";
+    };
+    auto known_look = [&](const std::string& t) { if (!known_ending(lib, t)) throw Usage("--template: one of `kairophoto films templates`"); };
+    // until it is made (or failed), when asked
+    auto follow = [&](Value f) {
+        const std::string film = f["id"].str();
+        int64_t shown = -1;
+        while (a.has("wait") && (f["state"].str() == "queued" || f["state"].str() == "making")) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            f = ask_server(lib, port, "/api/films/" + film);
+            if (f["part"].integer() != shown) { shown = f["part"].integer(); std::fprintf(stderr, "\r%s %lld / %lld   ", f["stage"].str().c_str(), (long long)shown, (long long)f["parts"].integer()); }
+        }
+        if (shown >= 0) std::fprintf(stderr, "\n");
+        if (f["state"].str() == "failed") throw std::runtime_error(f["error"].str());
+        if (const std::string bad = f["bad_look"].str(); a.has("wait") && !bad.empty()) {
+            const std::string why = "the template \"" + bad + "\" does not work (kairophoto films preview " + film + " --template " + bad + " --o x.jpg says why): ";
+            if (what == "ending") throw std::runtime_error(why + "the film is as it was");
+            std::fprintf(stderr, "note: %s\n", (why + "the star map is used").c_str());
+        }
+        emit(f, one(f));
+        return 0;
+    };
+    if (what == "list") {
+        const Value v = ask_server(lib, port, "/api/films");
+        std::string t;
+        for (auto& f : v["films"].items()) t += one(f);
+        emit(v, t.empty() ? "no films yet\n" : t);
+        return 0;
+    }
+    if (what == "templates") {
+        Value v = Value::array();
+        std::string t;
+        for (auto& e : kEndings) { v.push(Value::object({{"id", e.id}, {"zh", e.zh}, {"en", e.en}, {"own", false}})); t += e.id + "  " + e.zh + "  " + e.en + "\n"; }
+        for (auto& e : own_endings(lib)) { v.push(Value::object({{"id", e.id}, {"zh", e.zh}, {"en", e.en}, {"own", true}})); t += e.id + "  " + e.zh + "  " + e.en + "  (own)\n"; }
+        platform::make_dirs(own_endings_dir(lib));
+        emit(Value::object({{"templates", v}, {"folder", own_endings_dir(lib)}}), t + "one's own: " + own_endings_dir(lib) + "\n");
+        return 0;
+    }
+    if (what == "make") {
+        Value b = Value::object();
+        for (const char* k : {"from", "to", "lang", "size", "music"}) if (a.has(k)) b.set(k, a.get(k));
+        if (!a.has("from")) b.set("months", a.has("months") ? a.num("months", 60) : a.num("years", 5) * 12);
+        for (const char* k : {"min", "max"}) if (a.has(k)) b.set(k, a.num(k, 0));
+        if (a.has("photo-seconds")) b.set("photo_seconds", std::atof(a.get("photo-seconds").c_str()));
+        b.set("all", a.has("all")); b.set("show_home", a.has("show-home")); b.set("with_people", a.has("with-people"));
+        b.set("photos", !a.has("no-photos")); b.set("sounds", !a.has("no-sounds"));
+        if (a.has("template")) known_look(a.get("template"));
+        b.set("ending", Value::object({{"off", a.has("none")}, {"text", a.get("text")}, {"style", a.get("style", "poetic")}, {"template", a.get("template", "star")}}));
+        return follow(ask_server(lib, port, "/api/films", b));
+    }
+    if (what != "facts" && what != "ending" && what != "preview" && what != "remake" && what != "stop" && what != "go-on" && what != "rename") throw Usage("films: list, make, facts, ending, preview, templates, remake, stop, go-on or rename");
+    if (id.compare(0, 8, "journey-") != 0 || id.find_first_not_of("0123456789x-", 8) != std::string::npos) throw Usage("films " + what + " ID: an id of `kairophoto films`");
+    const std::string path = "/api/films/" + id;
+    if (what == "facts") {
+        const Value f = ask_server(lib, port, path);
+        Value v = ask_server(lib, port, path + "/endings?style=" + a.get("style", "poetic"));
+        v.set("lang", f["options"]["lang"].str("zh"));
+        v.set("places", f["places"]);
+        v.set("ending", f["ending"]);
+        std::string t = v["facts"].dump() + "\n";
+        for (auto& x : v["lines"].items()) t += x.str() + "\n";
+        emit(v, t);
+        return 0;
+    }
+    if (what == "preview") {
+        // drawn here, from the film's own stops
+        if (ask_server(lib, port, "/api/endings")["catalogue"].str() != lib.data()) throw std::runtime_error("the page on port " + std::to_string(port) + " has another catalogue: --data, or --port");
+        const Value f = ask_server(lib, port, path);
+        std::string text, err;
+        if (!platform::read_file(lib.data() + platform::native("/journey/") + id + ".journey", text, err)) throw std::runtime_error("the stops of this film were not kept: kairophoto films remake " + id);
+        JourneyFilm film;
+        film.lang = a.get("lang", f["options"]["lang"].str("zh"));
+        if (!known_lang(film.lang)) throw Usage("--lang zh, tw, ja or en");
+        const std::string size = a.get("size", f["options"]["size"].str("1080x1920"));
+        if (size != "1080x1920" && size != "1080x1080" && size != "1920x1080") throw Usage("--size 1080x1920, 1080x1080 or 1920x1080");
+        std::sscanf(size.c_str(), "%dx%d", &film.width, &film.height);
+        const Value j = Value::parse(text);
+        film.ending = a.has("text") ? a.get("text") : f["ending"]["text"].str();
+        if (film.ending.empty()) { const auto l = journey_endings(journey_facts(j), film.lang, a.get("style", "poetic")); if (!l.empty()) film.ending = l[0]; }
+        film.ending_template = a.get("template", f["ending"]["template"].str().empty() ? "star" : f["ending"]["template"].str());
+        known_look(film.ending_template);
+        const std::string to = platform::absolute(a.get("o", "ending.jpg"));
+        if (to.size() < 4 || to.compare(to.size() - 4, 4, ".jpg") != 0) throw Usage("--o: a .jpg file");
+        if (!ending_picture(lib, j, film, a.has("at") ? std::atof(a.get("at").c_str()) : 7.0, to, err)) throw std::runtime_error(err);
+        emit(Value::object({{"image", to}, {"text", film.ending}, {"template", film.ending_template}}), to + "\n");
+        return 0;
+    }
+    Value b = Value::object({{"action", what == "go-on" ? "go_on" : what}});
+    if (what == "rename") b.set("title", a.get("title"));
+    if (what == "ending") {
+        if (!a.has("text") && !a.has("none") && !a.has("style") && !a.has("template")) throw Usage("films ending ID --text TEXT (or --none, or --style)");
+        const Value now = ask_server(lib, port, path)["ending"];
+        const std::string look = a.get("template", now["template"].str().empty() ? "star" : now["template"].str());
+        known_look(look);
+        // another look alone: the line stays
+        b.set("text", a.has("text") ? a.get("text") : a.has("style") ? "" : now["text"].str());
+        b.set("style", a.get("style", "poetic")); b.set("template", look); b.set("off", a.has("none"));
+    }
+    return follow(ask_server(lib, port, path, b));
 }
 
 // one photo as a small poster in one of card.js's templates
@@ -793,6 +905,15 @@ const Command kCommands[] = {
     {"people", "persons: the faces sorted by who they are (name, merge, hide them)",
      "kairophoto people [--min 2] [--hidden] | people name <id> <name> | people merge <id> <into-id> | people hide|show <id> | people not <face-id> [--json]"},
     {"places", "where the pictures were taken (from their GPS position, offline), most pictures first", "kairophoto places [--limit 100] [--json]"},
+    {"films", "the journey films that the web page keeps, and their endings (the page's program has to be running: kairophoto serve)",
+     "kairophoto films [--json]                       the films: id, state, title, stops, ending, can_end\n"
+     "kairophoto films make [--years 5] [--all] [...]  one more, with the choices of `kairophoto journey` [--wait]\n"
+     "kairophoto films facts ID [--style poetic|plain|playful|family]   what its way adds up to, its places, and lines that say it\n"
+     "kairophoto films ending ID --text TEXT [--template ID] [--wait]   another ending; only the last part is made again. --style: one chosen here; --none: numbers only\n"
+     "kairophoto films preview ID [--text TEXT] [--template ID] [--size 1920x1080] [--at SECONDS] --o FILE.jpg   a picture of an ending; changes nothing\n"
+     "kairophoto films templates                       how an ending can look, and the folder for one's own\n"
+     "kairophoto films remake|stop|go-on ID, rename ID --title TEXT\n"
+     "  --port: the page's, when it is not 8642. Films are deleted on the page"},
     {"card", "one photo as a small poster to share, in one of 30 templates (JPEG without metadata; KairoFrame draws it)",
      "kairophoto card <id> [--template ID] [--caption TEXT] [--lang zh|tw|ja|en] [--no-place] [--o FILE.jpg] [--json]\n"
      "kairophoto card --list [--json]        the templates\n"
@@ -807,7 +928,7 @@ const Command kCommands[] = {
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--all] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|tw|ja|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
-     "                   [--ending TEXT|none] [--ending-style poetic|plain|playful|family] [--ending-template star|letter]; --endings: the lines to choose from\n"
+     "                   [--ending TEXT|none] [--ending-style poetic|plain|playful|family] [--ending-template star|letter|credits|numbers|ID]; --endings: the lines to choose from\n"
      "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
      "  --from/--to: whole months (2021-03) or years (2021), both included; without --to: up to this month\n"
@@ -870,6 +991,7 @@ int main(int argc, char** argv) {
         if (n == "events") return cmd_events(argc, argv);
         if (n == "places") return cmd_places(argc, argv);
         if (n == "journey") return cmd_journey(argc, argv);
+        if (n == "films") return cmd_films(argc, argv);
         if (n == "card") return cmd_card(argc, argv);
         if (n == "poster") return cmd_poster(argc, argv);
         if (n == "people") return cmd_people(argc, argv);

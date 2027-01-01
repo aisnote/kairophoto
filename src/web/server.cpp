@@ -184,6 +184,19 @@ struct ScanJob {
     }
 };
 
+json::Value ask_server(Library& lib, int port, const std::string& path, const Value& body) {
+    httplib::Client c("127.0.0.1", port);
+    c.set_connection_timeout(3);
+    c.set_read_timeout(60);
+    const httplib::Headers h = {{"Cookie", "kp=" + lib.setting("web_token")}, {"X-KairoPhoto", "1"}};
+    auto r = body.is_null() ? c.Get(path, h) : c.Post(path, h, body.dump(), "application/json");
+    if (!r) throw std::runtime_error("KairoPhoto's web page is not running on port " + std::to_string(port) + ": start it with \"kairophoto serve\" (another port: --port)");
+    Value v;
+    try { v = Value::parse(r->body); } catch (...) { throw std::runtime_error("what answers on port " + std::to_string(port) + " is not this version of KairoPhoto (status " + std::to_string(r->status) + ")"); }
+    if (r->status != 200) throw std::runtime_error(v["error"].str("status " + std::to_string(r->status)));
+    return v;
+}
+
 int serve(Library& lib, const ServeOptions& opt) {
     CleanupJob job;
     ScanJob scanning;
@@ -467,6 +480,13 @@ int serve(Library& lib, const ServeOptions& opt) {
         const Value v = films.get(req.matches[1].str());
         if (v.is_null()) send_json(res, Value::object({{"error", "no such film"}}), 404); else send_json(res, v);
     });
+    // how an ending can look: {templates[{id, zh, en, own}], folder (one's own)}
+    svr.Get("/api/endings", [&](const httplib::Request&, httplib::Response& res) {
+        Value v = Value::array();
+        for (auto& e : kEndings) v.push(Value::object({{"id", e.id}, {"zh", e.zh}, {"en", e.en}, {"own", false}}));
+        for (auto& e : own_endings(lib)) v.push(Value::object({{"id", e.id}, {"zh", e.zh}, {"en", e.en}, {"own", true}}));
+        send_json(res, Value::object({{"templates", v}, {"folder", own_endings_dir(lib)}, {"catalogue", lib.data()}}));
+    });
     // another ending: GET /api/films/<id>/endings?style=poetic|plain|playful|family: {facts, lines[]}; the preview: a page at
     // /film-end/<id>/ (see ending_page())
     svr.Get(R"(/api/films/(journey-[0-9x-]+)/endings)", [&](const httplib::Request& req, httplib::Response& res) {
@@ -479,6 +499,11 @@ int serve(Library& lib, const ServeOptions& opt) {
         if (name.size() > 6 && name.compare(name.size() - 6, 6, ".woff2") == 0) { res.set_redirect("/fonts/" + name); return; }
         if (name == "lang.js") { res.set_content(lang_js(), "text/javascript; charset=utf-8"); return; }
         if (name == "ending.js") { res.set_content(kEndingJs, "text/javascript; charset=utf-8"); return; }
+        if (name.compare(0, 3, "my-") == 0) {                    // one's own look
+            for (auto& e : own_endings(lib)) if (name == "my-" + e.id + ".js") { std::string js, err; if (platform::read_file(e.file, js, err)) { res.set_content(js, "text/javascript; charset=utf-8"); return; } }
+            res.status = 404;
+            return;
+        }
         const std::string s = name.empty() || name == "data.js" || name == "world.js" ? films.ending_file(id, name.empty() ? "index.html" : name) : "";
         if (s.empty()) { res.status = 404; return; }
         res.set_content(s, name.empty() ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8");

@@ -1,7 +1,8 @@
 // ending.js — how a journey film ends: a line that sums the way up, over the whole route. journey.html uses it in the film
 // and in the page's preview. A template:
 //   {id, zh, en, place(g) -> {x, y: where the route's middle stands, as parts of the picture; zoom: 1 as it is, 2 half as
-//   large}, build(el, d, g) -> draw(s, pts)}
+//   large}, build(el, d, g, k) -> draw(s, pts)}. One's own are files beside the films that call KP_ENDINGS.add(...): what
+//   d, g and k hold is written down for them in .claude/skills/journey-ending/templates.md
 //   el: an empty element as large as the film; d: {clauses: the line in the parts it is shown by, stats: [..], years, brand, lang};
 //   g: {W, H, u (1 at 1080 px), tall, wide}; draw: s seconds after the camera has arrived, pts: the stops on the screen [[x, y]]
 const KP_ENDINGS = (() => {
@@ -80,17 +81,84 @@ const KP_ENDINGS = (() => {
     };
   } };
 
+  const credits = { id: "credits", zh: "电影字幕", en: "Credits", place: g => ({ x: .5, y: g.tall ? .2 : .5, zoom: g.tall ? 1 : 1.1 }), build(el, d, g) {
+    const { W, H, u, tall } = g;
+    const dark = div(el, tall ? "inset:0;background:linear-gradient(180deg,rgba(0,0,0,.35) 0%,rgba(0,0,0,.55) 24%,#000 42%)" : "inset:0;background:rgba(0,0,0,.8)");
+    const bars = [0, 1].map(i => div(el, `left:0;width:${W}px;height:${H * (tall ? .05 : .09)}px;background:#000;${i ? "bottom:0" : "top:0"}`));
+    const w = W - 2 * (tall ? 90 : 150) * u, top = H * (tall ? .43 : .17);
+    const line = div(el, `left:${(W - w) / 2}px;width:${w}px;top:${top}px;text-align:center;color:#f4efe4;line-height:1.6;text-wrap:balance`, words(d));
+    line.className = d.lang === "en" ? "e-it" : "e-serif";
+    fit(line, (tall ? 70 : 58) * u, w, H * (tall ? .2 : .3));
+    const y = top + line.offsetHeight + (tall ? 90 : 52) * u, gap = 26 * u, fs = (tall ? 32 : 29) * u;
+    const rows = d.rows.map(([a, b], i) => div(el, `left:0;width:${W}px;top:${y + i * fs * 1.95}px;font-size:${fs}px;line-height:1.5;color:#f4efe4`,
+      `<span style="position:absolute;right:${W / 2 + gap}px;white-space:nowrap;color:rgba(244,239,228,.55)">${esc(a)}</span><span style="position:absolute;left:${W / 2 + gap}px;white-space:nowrap">${esc(b)}</span>`));
+    const brand = div(el, `left:0;width:${W}px;bottom:${H * (tall ? .065 : .11)}px;text-align:center;color:rgba(244,239,228,.4);font-size:${23 * u}px`, esc(d.brand));
+    return s => {
+      dark.style.opacity = ease(ramp(s, -.6, 1.3));
+      bars.forEach((b, i) => { b.style.transform = `translateY(${(1 - ease(ramp(s, -.5, 1))) * (i ? 100 : -100)}%)`; });
+      reveal(line, s, .6, u * .6);
+      const t = 1 + .55 * d.clauses.length;
+      rows.forEach((r, i) => { const p = ease(ramp(s, t + i * .22, .8)); r.style.opacity = p; r.style.transform = `translateY(${(1 - p) * 30 * u}px)`; });
+      brand.style.opacity = ramp(s, t + 1.2, .8);
+    };
+  } };
+
+  const numbers = { id: "numbers", zh: "数字", en: "Numbers", place: g => ({ x: .5, y: g.tall ? .7 : .6, zoom: 1 }), build(el, d, g) {
+    const { W, H, u, tall } = g, x = 84 * u, w = W - 2 * x;
+    const dark = div(el, `inset:0;background:linear-gradient(180deg,rgba(7,13,25,.96) 0%,rgba(7,13,25,.86) ${tall ? 48 : 60}%,rgba(7,13,25,.45) 100%)`);
+    const big = d.km >= 1000 ? { n: d.kmNumber, unit: d.kmUnit } : { n: d.cities, unit: d.rows.find(r => r[2] === "cities")[0] };
+    const num = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    let y = H * (tall ? .13 : .1);
+    const fs = (tall ? 250 : 210) * u;
+    const main = div(el, `left:${x}px;top:${y}px;white-space:nowrap;color:#ffc94d;line-height:1`, `<span class="e-num" style="font-size:${fs}px;font-variant-numeric:tabular-nums">${num(big.n)}</span><span style="font-size:${48 * u}px;color:#fff;margin-left:${20 * u}px">${esc(big.unit)}</span>`);
+    if (main.offsetWidth > w) main.firstChild.style.fontSize = fs * (w - 260 * u) / (main.offsetWidth - 260 * u) + "px";
+    const count = main.firstChild;
+    y += main.offsetHeight + 26 * u;
+    const less = d.rows.filter(r => r[2] !== "km" && r[2] !== "top" && !(d.km < 1000 && r[2] === "cities"));
+    const small = div(el, `left:${x}px;top:${y}px;display:flex;gap:${56 * u}px;color:#fff`, less.map(r => `<div><div class="e-num" style="font-size:${66 * u}px;line-height:1.15">${esc(r[3])}</div><div style="font-size:${27 * u}px;color:rgba(255,255,255,.6)">${esc(r[0])}</div></div>`).join(""));
+    y += small.offsetHeight + 46 * u;
+    const line = div(el, `left:${x}px;width:${w}px;top:${y}px;color:#eef2fa;line-height:1.55;border-left:${5 * u}px solid #ffc94d;padding-left:${30 * u}px;box-sizing:border-box;text-wrap:balance`, words(d));
+    line.className = d.lang === "en" ? "e-it" : "e-serif";
+    fit(line, (tall ? 60 : 46) * u, w, H * (tall ? .22 : .24));
+    const brand = div(el, `right:${x}px;bottom:${56 * u}px;color:rgba(255,255,255,.5);font-size:${25 * u}px`, esc(d.brand));
+    return s => {
+      dark.style.opacity = ease(ramp(s, -.6, 1.1)); main.style.opacity = ramp(s, -.1, .4);
+      count.textContent = num(Math.round(big.n * ease(ramp(s, 0, 1.7))));
+      [...small.children].forEach((c, i) => { const p = ease(ramp(s, .9 + i * .2, .7)); c.style.opacity = p; c.style.transform = `translateY(${(1 - p) * 24 * u}px)`; });
+      line.style.borderLeftColor = `rgba(255,201,77,${ramp(s, 1.4, .5)})`; reveal(line, s, 1.5, u); brand.style.opacity = ramp(s, 2.6, .8);
+    };
+  } };
+
   // the figures under the line (the distance rounded as in endings.cpp: both may stand there)
   function stats(J) {
     const T = (zh, en) => KL.t(J.lang, zh, en), f = J.facts, n = x => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ","), km = f.km;
     const far = km < 1000 ? "" : km >= 10000 && J.lang !== "en" ? T(`约 ${Math.round(km / 10000)} 万公里`, "") : T(`约 ${n(Math.round(km / 1000) * 1000)} 公里`, `about ${n(km >= 10000 ? Math.round(km / 10000) * 10000 : Math.round(km / 1000) * 1000)} km`);
-    return [J.years_text, far, T(`${J.cities} 座城市`, `${J.cities} ${J.cities === 1 ? "city" : "cities"}`), T(`${J.countries} 个国家`, `${J.countries} ${J.countries === 1 ? "country" : "countries"}`)].filter(Boolean);
+    return [J.facts.years_text, far || null, T(`${J.cities} 座城市`, `${J.cities} ${J.cities === 1 ? "city" : "cities"}`), T(`${J.countries} 个国家`, `${J.countries} ${J.countries === 1 ? "country" : "countries"}`)].filter(Boolean);
   }
-  const list = [star, letter];
+  // the same as rows: [label, value, which, the figure alone]
+  function rows(J) {
+    const T = (zh, en) => KL.t(J.lang, zh, en), f = J.facts, all = stats(J), r = [[T("年份", "Years"), J.facts.years_text, "years", J.facts.years_text]];
+    if (f.km >= 1000) r.push([T("路程", "Distance"), all[1], "km"]);
+    r.push([T("城市", "Cities"), String(J.cities), "cities", String(J.cities)], [T("国家", "Countries"), String(J.countries), "countries", String(J.countries)]);
+    if (f.top_times >= 3) r.push([T("最常去", "Most often"), KL.place(J.lang, f.top.place, f.top.place_en).split(J.lang === "en" ? ", " : " · ")[0], "top"]);
+    return r;
+  }
+  const list = [star, letter, credits, numbers], tools = { div, words, fit, reveal, ramp, ease, clamp, esc, seeded };
+  const add = t => { if (!t || !t.id || typeof t.build !== "function") throw new Error("KP_ENDINGS.add: {id, build} are needed"); const i = list.findIndex(x => x.id === t.id); if (i >= 0) list[i] = t; else list.push(t); };
   function make(el, J, g) {
-    el.innerHTML = "";
-    const t = list.find(x => x.id === J.ending.template) || star;
-    return { place: t.place(g), draw: t.build(el, { clauses: clauses(J.ending.text), stats: stats(J), years: J.years_text, lang: J.lang, brand: J.brand ? KL.t(J.lang, "用 KairoPhoto 制作", "Made with KairoPhoto") : "" }, g) };
+    const km = J.facts.km, man = km >= 10000 && J.lang !== "en", figures = stats(J);
+    const d = { clauses: clauses(J.ending.text), stats: figures, rows: rows(J), km, kmText: km < 1000 ? "" : figures[1], kmNumber: man ? Math.round(km / 10000) : km >= 10000 ? Math.round(km / 10000) * 10000 : Math.round(km / 1000) * 1000,
+      kmUnit: man ? KL.t(J.lang, "万公里", "") : KL.t(J.lang, "公里", "km"), cities: J.cities, countries: J.countries, years: J.facts.years_text, lang: J.lang, brand: J.brand ? KL.t(J.lang, "用 KairoPhoto 制作", "Made with KairoPhoto") : "" };
+    // one's own may fail: said in the preview (ending_picture() knows it by the magenta line); a film is not begun with one
+    // that does, and were it to fail there, the star map stands in
+    const wrong = e => { console.error("ending " + J.ending.template + ": " + (e && e.stack || e)); if (!J.preview) return null; el.innerHTML = ""; div(el, `left:0;right:0;top:0;border-top:${12 * g.u}px solid #ff00ff;padding:${50 * g.u}px;background:#fff;color:#c00;font-size:${34 * g.u}px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere`, esc(J.ending.template + ".js: " + (e && e.message || e))); return { place: { x: .5, y: .5, zoom: 1 }, draw() {} }; };
+    const build = t => { el.innerHTML = ""; const at = Object.assign({ x: .5, y: .5, zoom: 1 }, t.place && t.place(g)), draw = t.build(el, d, g, tools); if (typeof draw !== "function") throw new Error("build() gives back no function"); return { place: at, draw }; };
+    const plain = () => build(star), t = list.find(x => x.id === J.ending.template);
+    if (!t) return wrong((window.KP_ENDING_ERRORS || []).join("\n") || "no such template") || plain();
+    if (!t.own && [star, letter, credits, numbers].includes(t)) return build(t);
+    let made;
+    try { made = build(t); made.draw(-.5, []); made.draw(3, [[g.W / 2, g.H / 2]]); made.draw(7, [[g.W / 2, g.H / 2]]); } catch (e) { return wrong(e) || plain(); }
+    return made;
   }
-  return { list, make };
+  return { list, add, make };
 })();

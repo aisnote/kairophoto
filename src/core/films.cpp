@@ -50,7 +50,7 @@ JourneyFilm film_options(const Value& b) {
 void set_ending(JourneyFilm& f, const Value& e, const Value& j, const std::string& id) {
     f.ending.clear();
     if (e.is_null() || e["off"].boolean()) return;
-    f.ending_template = e["template"].str() == "letter" ? "letter" : "star";
+    f.ending_template = e["template"].str("star");
     f.ending = e["text"].str();
     if (!f.ending.empty()) return;
     const auto lines = journey_endings(journey_facts(j), f.lang, e["style"].str());
@@ -63,8 +63,10 @@ std::string cut_text(std::string s, size_t n) {
     if (s.size() > n) { while (n && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) n--; s.resize(n); }
     return s;
 }
-Value clean_ending(const Value& e) {
-    return Value::object({{"text", cut_text(e["text"].str(), 600)}, {"style", e["style"].str()}, {"template", e["template"].str() == "letter" ? "letter" : "star"}, {"off", e["off"].boolean()}});
+Value clean_ending(Library& lib, const Value& e) {
+    const std::string look = e["template"].str().empty() ? "star" : e["template"].str();
+    if (!known_ending(lib, look)) throw std::runtime_error("no ending template \"" + look.substr(0, 60) + "\"");
+    return Value::object({{"text", cut_text(e["text"].str(), 600)}, {"style", e["style"].str()}, {"template", look}, {"off", e["off"].boolean()}});
 }
 }  // namespace
 
@@ -180,7 +182,7 @@ Value FilmStore::add(const Value& options) {
     }
     Value o = Value::object();
     for (const char* k : {"months", "from", "to", "all", "min", "max", "show_home", "with_people", "lang", "size", "photos", "photo_seconds", "music", "sounds"}) if (options.has(k)) o.set(k, options[k]);
-    if (options.has("ending")) o.set("ending", clean_ending(options["ending"]));
+    if (options.has("ending")) o.set("ending", clean_ending(lib_, options["ending"]));
     films_[id] = Value::object({{"id", id}, {"options", o}, {"state", "queued"}, {"created_ms", now}, {"queued_ms", now}});
     save(id);
     cv_.notify_all();
@@ -237,9 +239,10 @@ Value FilmStore::act(const std::string& id, const std::string& action, const Val
     } else if (action == "ending") {
         if (busy) throw std::runtime_error("the film is being made");
         if (!platform::exists(at(id, ".mp4")) || !platform::exists(at(id, ".journey"))) throw std::runtime_error("the stops of this film were not kept: make it again first");
+        const Value e = clean_ending(lib_, body);
         clear_folder(at(id));
         Value o = f["options"];
-        o.set("ending", clean_ending(body));
+        o.set("ending", e);
         f.set("options", o); f.set("job", "ending");
         f.set("state", "queued"); f.set("error", ""); f.set("queued_ms", platform::now_ms());
         cv_.notify_all();
@@ -325,6 +328,26 @@ void FilmStore::make(const std::string& id) {
         }
         if (!stop_) {
             set_ending(film, options["ending"], j, id);
+            // a look of one's own: tried first. One that fails leaves a film that is there as it is; a new film gets the star map
+            bool own = !film.ending.empty();
+            for (auto& e : kEndings) if (e.id == film.ending_template) own = false;
+            if (own && !ending_picture(lib_, j, film, 7, "", err) && !stop_) {
+                lib_.log("films", id, err);
+                set({{"bad_look", film.ending_template}});
+                if (end_only) {                          // nothing was touched: the film, and what is known of its ending, as before
+                    std::lock_guard<std::mutex> l(mu_);
+                    Value& f = films_[id];
+                    const Value was = f["ending"];
+                    options.set("ending", was.is_null() ? Value::object({{"off", true}}) : was);
+                    f.set("options", options); f.set("job", ""); f.set("state", "done"); f.set("stage", "");
+                    save(id);
+                    std::error_code ec;
+                    fs::remove_all(path_of(work), ec);
+                    return;
+                }
+                film.ending_template = "star";
+            } else if (!stop_) set({{"bad_look", ""}});
+            err.clear();
             Value places = Value::array();
             for (auto& s : j["stops"].items()) places.push(Value::object({{"place", s["place"]}, {"place_en", s["place_en"]}, {"start", s["start"]}, {"pictures", s["pictures"]}}));
             text = places.dump();

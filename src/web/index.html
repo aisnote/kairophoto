@@ -1142,7 +1142,17 @@ async function renderActions() {
 // The journey films (#v=films): the trips of the last years as an animated map (MP4), made on the computer by KairoFrame, one
 // after the other. The page only asks for them and shows how it goes (/api/films): closing or reloading it changes nothing.
 let filmTimer = 0;
-const STYLES = [["poetic", "诗意", "poetic"], ["plain", "简洁", "plain"], ["playful", "俏皮", "playful"], ["family", "写给家人", "for the family"]], ENDINGS = [["star", "星图", "Starmap"], ["letter", "信笺", "Letter"]];      // ending.js
+const STYLES = [["poetic", "诗意", "poetic"], ["plain", "简洁", "plain"], ["playful", "俏皮", "playful"], ["family", "写给家人", "for the family"]];
+// how an ending can look (ending.js, and the person's own): asked for when the films are shown
+let ENDINGS = [["star", "星图", "Starmap"], ["letter", "信笺", "Letter"], ["credits", "电影字幕", "Credits"], ["numbers", "数字", "Numbers"]];
+async function askLooks() {
+  try { ENDINGS = (await api("/api/endings")).templates.map(t => [t.id, t.zh, t.en, t.own]); } catch (e) { return; }
+  const j = $("jendt"); if (!j) return;
+  const v = j.value; let kept = ""; try { kept = localStorage.getItem("kp.jendt") || ""; } catch (e) {}
+  j.innerHTML = ENDINGS.map(s => `<option value="${esc(s[0])}">${lookName(s)}</option>`).join("");
+  j.value = ENDINGS.some(s => s[0] === kept) ? kept : v;
+}
+const lookName = s => esc(s[3] ? (EN ? s[2] : s[1]) : T(s[1], s[2]));
 function journeyPanel(a) {
   a.innerHTML = `<p><b>${T("旅程视频", "Journey film")}</b> · ${T("把过去几年去过的地方做成一段地图动画（MP4），可以发到社交媒体。",
                      "The places of the last years as an animated map (MP4), to share on social media.")}</p>` +
@@ -1160,7 +1170,7 @@ function journeyPanel(a) {
     `<select id="jpsec" title="${T("每站照片停留多久", "How long the photos stay at each stop")}">` +
       [2, 3, 4, 5, 6].map(s => `<option value="${s}">${T(`照片停留 ${s} 秒`, `Photos ${s} s`)}</option>`).join("") + `</select>` +
     `<select id="jend" title="${T("最后的一句话", "The line at the end")}">` + STYLES.map(s => `<option value="${s[0]}">${T("结尾：", "Ending: ")}${T(s[1], s[2])}</option>`).join("") + `<option value="off">${T("结尾：只有数字", "Ending: numbers only")}</option></select>` +
-    `<select id="jendt" title="${T("结尾的画面", "How the ending looks")}">` + ENDINGS.map(s => `<option value="${s[0]}">${T(s[1], s[2])}</option>`).join("") + `</select>` +
+    `<select id="jendt" title="${T("结尾的画面", "How the ending looks")}">` + ENDINGS.map(s => `<option value="${s[0]}">${lookName(s)}</option>`).join("") + `</select>` +
     `<select id="jmusic" title="${T("背景音乐", "Music")}"><option value="">${T("无背景音乐", "No music")}</option></select>` +
     `<input type="file" id="jfile" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus" style="display:none">` +
     `<label class="dim" title="${T("飞往下一站时的“嗖”、照片出现时的轻响", "A whoosh for each flight, a soft pop for each photo")}"><input type="checkbox" id="jsounds" checked> ${T("音效", "Sounds")}</label>` +
@@ -1200,6 +1210,7 @@ function journeyPanel(a) {
     } catch (e) { if (n === planned && $("jplan")) $("jplan").textContent = e.message; }
   };
   plan();
+  askLooks();
   $("jhome").onchange = plan;
   if (!$("jend").value) $("jend").value = "poetic";
   if (!$("jendt").value) $("jendt").value = "star";
@@ -1278,6 +1289,7 @@ function filmCard(f) {
     (f.ending ? `<div class="fend">${esc(f.ending.text)}</div>` : "") +
     (busy ? `<div class="fhow"><span></span><div class="jobbar"><i></i></div></div>` : "") +
     (f.state === "failed" ? `<div class="fbad">${f.video ? T("重新生成没有成功，原来的视频还在：", "Making it again failed, the film from before is still here: ") : T("没有做成：", "Not made: ")}${esc(f.error)}</div>` : "") +
+    (f.bad_look && !busy ? `<div class="fbad">${esc(T(`结尾画面“${f.bad_look}”出错了，没有用上。`, `The ending “${f.bad_look}” does not work and was not used.`))}</div>` : "") +
     (f.state === "stopped" ? `<div class="dim">${T("已停止，做好的部分还留着，可以接着做。", "Stopped. The parts made so far are kept: it can go on.")}</div>` : "") +
     (f.stops ? `<details><summary>${T("看有哪些站点", "Its stops")}</summary><div class="dim fplaces"></div></details>` : "") +
     `<div class="row">` + (f.video ? `<a href="${f.video}&download=1"><button class="primary">${T("下载视频", "Download the film")}</button></a><a href="${f.poster}&download=1"><button>${T("下载封面图", "Download its picture")}</button></a>` : "") +
@@ -1291,7 +1303,7 @@ function openEnding(f) {
   const say = () => $("etext").value.trim();
   const show = () => { if (ready && say()) frame.contentWindow.kpEnding({ text:say(), template:tmpl }); $("euse").disabled = !say(); };
   const chips = () => {
-    $("etmpl").innerHTML = ENDINGS.map(s => `<span class="chip${s[0] === tmpl ? " on" : ""}" data-v="${s[0]}">${T(s[1], s[2])}</span>`).join("");
+    $("etmpl").innerHTML = ENDINGS.map(s => `<span class="chip${s[0] === tmpl ? " on" : ""}" data-v="${esc(s[0])}">${lookName(s)}</span>`).join("");
     $("estyle").innerHTML = STYLES.map(s => `<span class="chip${s[0] === style ? " on" : ""}" data-v="${s[0]}">${T(s[1], s[2])}</span>`).join("");
   };
   const next = async fresh => {
@@ -1330,7 +1342,7 @@ async function loadFilms() {
   const there = new Map([...box.children].map(e => [e.dataset.id, e]));
   let before = null;
   for (const f of r.films) {
-    const sign = JSON.stringify([f.state, f.video, f.title, f.error, f.stops, f.ending, f.can_end, f.seconds && f.state === "done"]);
+    const sign = JSON.stringify([f.state, f.video, f.title, f.error, f.stops, f.ending, f.bad_look, f.can_end, f.seconds && f.state === "done"]);
     let e = there.get(f.id);
     there.delete(f.id);
     if (!e) { e = document.createElement("div"); e.className = "film"; e.dataset.id = f.id; }

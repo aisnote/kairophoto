@@ -2,6 +2,7 @@
 #pragma once
 #include <string>
 #include "core/library.hpp"
+#include "json/json.hpp"
 
 namespace kp {
 
@@ -13,6 +14,10 @@ struct ServeOptions {
 
 // Runs until the process is stopped. Prints the addresses to open (with the token, unless no_token) on stdout.
 int serve(Library& lib, const ServeOptions& opt);
+
+// Asks the web page's program running on this computer (the same catalogue): GET, or POST when body is not null. Throws
+// std::runtime_error with what it said, or that it is not running.
+json::Value ask_server(Library& lib, int port, const std::string& path, const json::Value& body = json::Value());
 
 extern const char* kIndexHtml;           // the page (src/web/index.html, built in)
 

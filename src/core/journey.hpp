@@ -34,7 +34,7 @@ struct JourneyOptions {
 //  located (of them with a place), cities, countries}
 json::Value journey(Library& lib, const JourneyOptions& o);
 
-// What the way adds up to: {stops, cities, countries, years_text, years (from the first to the last), km (stop to stop, in
+// What the way adds up to: {stops, cities, countries, years_text (of the first and the last stop), years (between them), km (stop to stop, in
 // straight lines), first, last, north, south, top {place, place_en, lat}, top_times}
 json::Value journey_facts(const json::Value& journey);
 // Lines that sum it up, those that say most about this way first. style: poetic ("" too), plain, playful, family
@@ -50,7 +50,7 @@ struct JourneyFilm {
     double photo_seconds = 3;    // how long the photos stay whole at a stop (the place alone before, their fading after)
     bool brand = true;           // "KairoPhoto" at the end
     std::string ending;          // the line that sums the way up at the end ("": only the numbers)
-    std::string ending_template = "star";         // one of ending.js's: star, letter
+    std::string ending_template = "star";         // one of ending.js's (kEndings), or of one's own (own_endings())
     std::string music;           // an audio file played under the film, faded in and out ("": none)
     bool sounds = true;          // a soft whoosh for each flight, a soft pop for each photo (models/sounds)
 };
@@ -79,6 +79,17 @@ bool make_film(Library& lib, const json::Value& journey, const JourneyFilm& film
                const std::string& before = "");
 // before: an earlier film of the same journey and options but for its ending: only the last part is made, the rest is taken
 // from it as it is.
+
+// How an ending can look: ending.js's, and one's own: <catalogue>/journey/endings/<id>.js, the first line
+// "// KairoPhoto ending: <id> | <Chinese name> | <English name>" (.claude/skills/journey-ending/templates.md)
+struct EndingLook { std::string id, zh, en, file; };
+inline const EndingLook kEndings[] = {{"star", "星图", "Starmap", ""}, {"letter", "信笺", "Letter", ""}, {"credits", "电影字幕", "Credits", ""}, {"numbers", "数字", "Numbers", ""}};
+std::string own_endings_dir(Library& lib);
+std::vector<EndingLook> own_endings(Library& lib);
+bool known_ending(Library& lib, const std::string& id);
+// A picture of an ending (JPEG, "": none), `at` seconds after the route is there; photos are not in it. False, with `error` (and the picture, which says what is
+// wrong), when the template fails
+bool ending_picture(Library& lib, const json::Value& journey, const JourneyFilm& film, double at, const std::string& out, std::string& error);
 
 // The ending as a page of its own, played in a browser (the preview; its parts are asked for beside it): index.html, and
 // assets/data.js. window.kpEnding({text, template}) shows another one at once.

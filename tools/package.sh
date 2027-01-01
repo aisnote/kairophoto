@@ -113,6 +113,7 @@ EOF
 cp "$ROOT/tools/README.txt" "$OUT/README.txt"
 cp "$ROOT/tools/CLAUDE.md" "$OUT/CLAUDE.md"          # Claude Code: "@AGENTS.md"
 cp "$ROOT/AGENTS.md" "$OUT/AGENTS.md"
+mkdir -p "$OUT/.claude/skills" && cp -r "$ROOT/.claude/skills/journey-ending" "$OUT/.claude/skills/"      # Claude Code, started in the folder, finds it there
 
 # the zip: forward slashes inside (Compress-Archive would write backslashes)
 mkdir -p "$ROOT/dist"

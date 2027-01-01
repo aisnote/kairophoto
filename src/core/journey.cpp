@@ -1,6 +1,7 @@
 // journey.cpp — the journey film (journey.hpp): the stops of the last years from the catalogue, written as a KairoFrame
 // project, rendered to MP4.
 #include "core/journey.hpp"
+#include "core/image.hpp"
 #include "core/lang.hpp"
 #include <algorithm>
 #include <cctype>
@@ -540,6 +541,13 @@ bool world_map(Library& lib, std::string& world, std::string& error) {          
     return false;
 }
 
+// the person's own endings, as scripts of the page
+std::string own_scripts(Library& lib) {
+    std::string s;
+    for (auto& e : own_endings(lib)) s += "<script src=\"assets/my-" + e.id + ".js\"></script>\n";
+    return s;
+}
+
 bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, const Value& data, double seconds, const std::string& audio, const std::string& world, std::string& error) {
     const std::string sep = platform::native("/"), assets = dir + sep + "assets";
     char dur[32];
@@ -551,6 +559,11 @@ bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, c
     html = replace_all(html, "{{LANG}}", html_lang(film.lang));
     own_fonts(html, film.lang, models_dir(lib) + sep + "fonts", dir);
     html = replace_all(html, "{{AUDIO}}", audio);
+    html = replace_all(html, "{{ENDINGS}}", own_scripts(lib));
+    for (auto& e : own_endings(lib)) {
+        std::string js;
+        if (!platform::read_file(e.file, js, error) || !write_text(assets + sep + "my-" + e.id + ".js", js, error)) return false;
+    }
     return write_text(dir + sep + "index.html", html, error) && write_text(assets + sep + "lang.js", lang_js(), error) && write_text(assets + sep + "ending.js", kEndingJs, error) &&
            write_text(assets + sep + "data.js", "window.KP_JOURNEY = " + data.dump() + ";\n", error) &&
            write_text(assets + sep + "world.js", "window.KP_WORLD = " + world + ";\n", error);
@@ -577,8 +590,68 @@ std::string ending_page(Library& lib, const JourneyFilm& film) {
     html = replace_all(html, "{{D}}", "10");
     html = replace_all(html, "{{LANG}}", html_lang(film.lang));
     own_fonts(html, film.lang, models_dir(lib) + platform::native("/fonts"), "");
+    html = replace_all(html, "{{ENDINGS}}", own_scripts(lib));
     return replace_all(html, "{{AUDIO}}", "");
 }
+std::string own_endings_dir(Library& lib) { return lib.data() + platform::native("/journey/endings"); }
+std::vector<EndingLook> own_endings(Library& lib) {
+    namespace fs = std::filesystem;
+    std::vector<EndingLook> v;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(path_of(own_endings_dir(lib)), ec)) {
+        const std::u8string n8 = e.path().filename().u8string(), p8 = e.path().u8string();
+        const std::string name(n8.begin(), n8.end());
+        if (name.size() < 4 || name.size() > 43 || name.compare(name.size() - 3, 3, ".js") != 0) continue;
+        EndingLook l{name.substr(0, name.size() - 3), "", "", std::string(p8.begin(), p8.end())};
+        if (l.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) continue;
+        bool taken = false;
+        for (auto& k : kEndings) taken = taken || k.id == l.id;
+        if (taken) continue;
+        // its names: "// KairoPhoto ending: dawn | 晨光 | Dawn"
+        std::string text, err;
+        if (!platform::read_file(l.file, text, err) || text.size() > (1u << 20)) continue;
+        std::string first = text.substr(0, std::min<size_t>(text.find('\n'), 300));
+        while (!first.empty() && (first.back() == '\r' || first.back() == ' ')) first.pop_back();
+        const size_t a = first.find('|'), b = a == std::string::npos ? a : first.find('|', a + 1);
+        auto trim = [](std::string s) { while (!s.empty() && s[0] == ' ') s.erase(0, 1); while (!s.empty() && s.back() == ' ') s.pop_back(); return s; };
+        if (first.find("KairoPhoto ending:") != std::string::npos && b != std::string::npos) { l.zh = trim(first.substr(a + 1, b - a - 1)); l.en = trim(first.substr(b + 1)); }
+        if (l.zh.empty()) l.zh = l.id;
+        if (l.en.empty()) l.en = l.id;
+        v.push_back(l);
+    }
+    std::sort(v.begin(), v.end(), [](const EndingLook& a, const EndingLook& b) { return a.id < b.id; });
+    return v;
+}
+bool known_ending(Library& lib, const std::string& id) {
+    for (auto& e : kEndings) if (e.id == id) return true;
+    for (auto& e : own_endings(lib)) if (e.id == id) return true;
+    return false;
+}
+
+bool ending_picture(Library& lib, const Value& j, const JourneyFilm& film, double at, const std::string& out, std::string& error) {
+    namespace fs = std::filesystem;
+    const std::string kf = find_kairoframe(), sep = platform::native("/");
+    if (kf.empty()) { error = "KairoFrame is not installed (it draws the picture): https://github.com/aisnote/kairoframe"; return false; }
+    Value data = timed(j, film);
+    const double t0 = data["out_fly"].num(), end = data["duration"].num();
+    data.set("t0", t0);
+    data.set("preview", true);
+    std::string world, got;
+    if (!world_map(lib, world, error)) return false;
+    const std::string dir = lib.data() + platform::native("/journey/picture-") + platform::random_token(4);
+    struct Clean { fs::path p; ~Clean() { std::error_code e; fs::remove_all(p, e); } } clean{path_of(dir)};
+    if (!platform::make_dirs(dir + sep + "assets") || !write_page(lib, dir, film, data, end - t0, "", world, error)) { if (error.empty()) error = "cannot make the folder " + dir; return false; }
+    char when[32];
+    std::snprintf(when, sizeof when, "%.2f", std::clamp(data["out_arrive"].num() - t0 + at, 0.0, end - t0 - 0.1));
+    const std::string png = dir + sep + "picture.png";
+    std::string bytes;
+    Image img;
+    if (!platform::run({kf, "frame", dir, "--at", when, "-o", png, "--json"}, got, 3 * 60 * 1000, error) || !platform::read_file(png, bytes, error) || !decode_png(bytes, img, error)) { error = "the picture could not be drawn: " + error; return false; }
+    if (!out.empty() && !write_text(out, encode_jpeg(resize_fit(img, 1280), 90), error)) return false;
+    if (img.rgb.size() > 2 && img.rgb[0] == 255 && img.rgb[1] == 0 && img.rgb[2] == 255) { error = "the ending template \"" + film.ending_template + "\" does not work" + (out.empty() ? ": see its preview" : ": the picture says why"); return false; }
+    return true;
+}
+
 std::string ending_data(const Value& j, const JourneyFilm& film) {
     Value data = timed(j, film);
     data.set("preview", true);

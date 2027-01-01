@@ -10,6 +10,8 @@
 <script src="assets/world.js"></script>
 <script src="assets/lang.js"></script>
 <script src="assets/ending.js"></script>
+<script>window.KP_ENDING_ERRORS = []; window.addEventListener("error", e => KP_ENDING_ERRORS.push((e.filename || "").split("/").pop().replace(/^my-/, "") + " line " + e.lineno + ": " + e.message));</script>
+{{ENDINGS}}
 <style>
   html, body { margin: 0; background: #0a111d; }
   #root { position: relative; overflow: hidden; background: #0a111d; color: #fff;
@@ -38,6 +40,7 @@
   .e-serif { font-family: "Noto Serif SC", serif; }
   .e-it { font-family: "Bodoni Moda", "Noto Serif SC", serif; font-style: italic; }
   .e-pen { font-family: "Caveat", "Long Cang", cursive; }
+  .e-num { font-family: "Anton", "Noto Sans SC", sans-serif; }
   #last { left: 0; top: 0; overflow: hidden; }
   #end .brand { color: rgba(255,255,255,.5); margin-top: 1.4em; letter-spacing: .5px; }
 </style>
@@ -130,6 +133,7 @@
   // the ending with a line (ending.js), in place of the numbers alone
   $("last").style.width = W + "px"; $("last").style.height = H + "px";
   const layout = { W, H, u, tall, wide };
+  const FACES = ['400 40px "Noto Serif SC"', '600 40px "Noto Serif SC"', 'italic 600 40px "Bodoni Moda"', '400 40px "Caveat"', '400 40px "Long Cang"', '400 40px "Anton"', '400 40px "Noto Sans SC"'];
   let last = null;
   const buildEnding = () => { $("last").style.display = "block"; last = J.ending && J.ending.text ? KP_ENDINGS.make($("last"), J, layout) : null; $("last").style.display = "none"; };
   $("barl").textContent = years[0];
@@ -236,7 +240,7 @@
   const ready = Promise.all([...document.images].map(img => img.decode().catch(() => {}))).then(() => document.fonts && document.fonts.ready)
     .then(async () => {
       // the line is measured: its typefaces first
-      if (J.ending && document.fonts) for (const f of ['600 40px "Noto Serif SC"', 'italic 600 40px "Bodoni Moda"', '400 40px "Caveat"', '400 40px "Long Cang"']) await document.fonts.load(f, J.ending.text).catch(() => {});
+      if (J.ending && document.fonts) for (const f of FACES) await document.fonts.load(f, J.ending.text + "0123456789,").catch(() => {});
       buildEnding();
     });
 
@@ -369,7 +373,7 @@
   if (J.preview) {
     let begin = 0, run = 0;
     const play = () => { const me = ++run; begin = performance.now(); const step = now => { if (me !== run) return; const t = Math.min(J.duration, J.out_fly - .2 + (now - begin) / 1000); draw(t); if (t < J.duration) requestAnimationFrame(step); }; requestAnimationFrame(step); };
-    window.kpEnding = async (e, at) => { J.ending = e; await ready; for (const f of ['600 40px "Noto Serif SC"', 'italic 600 40px "Bodoni Moda"', '400 40px "Caveat"', '400 40px "Long Cang"']) await document.fonts.load(f, e.text).catch(() => {}); buildEnding(); if (at === "still") { run++; draw(J.duration - .05); } else play(); };
+    window.kpEnding = async (e, at) => { J.ending = e; await ready; for (const f of FACES) await document.fonts.load(f, e.text + "0123456789,").catch(() => {}); buildEnding(); if (at === "still") { run++; draw(J.duration - .05); } else play(); };
   }
 })();
 </script>

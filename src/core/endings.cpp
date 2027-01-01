@@ -125,7 +125,9 @@ Value journey_facts(const Value& j) {
         if (++times[s[i]["place"].str()] > times[s[top]["place"].str()]) top = i;
     }
     auto place = [&](size_t i) { return Value::object({{"place", s[i]["place"]}, {"place_en", s[i]["place_en"]}, {"lat", s[i]["lat"]}}); };
-    f.set("years", std::atoll(s.back()["end"].str().substr(0, 4).c_str()) - std::atoll(s.front()["start"].str().substr(0, 4).c_str()) + 0);
+    const std::string y0 = s.front()["start"].str().substr(0, 4), y1 = s.back()["end"].str().substr(0, 4);
+    f.set("years", std::atoll(y1.c_str()) - std::atoll(y0.c_str()));
+    f.set("years_text", y0 == y1 ? y0 : y0 + "–" + y1);           // of the stops: the span asked for may begin before and end after
     f.set("km", int64_t(std::llround(km)));                       // from stop to stop in a straight line: less than was travelled
     f.set("first", place(0)); f.set("last", place(s.size() - 1));
     f.set("north", place(north)); f.set("south", place(south));

@@ -136,6 +136,7 @@ EOF
 cp "$ROOT/tools/linux/README.txt" "$D/README.txt"
 cp "$ROOT/tools/CLAUDE.md" "$D/CLAUDE.md"          # Claude Code: "@AGENTS.md"
 cp "$ROOT/AGENTS.md" "$D/AGENTS.md"
+mkdir -p "$D/.claude/skills" && cp -r "$ROOT/.claude/skills/journey-ending" "$D/.claude/skills/"      # Claude Code, started in the folder, finds it there
 cp "$D/LICENSE.txt" "$A/LICENSE.txt"
 
 cd "$ROOT/dist"
