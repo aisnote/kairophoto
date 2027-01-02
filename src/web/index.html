@@ -1142,9 +1142,9 @@ async function renderActions() {
 // The journey films (#v=films): the trips of the last years as an animated map (MP4), made on the computer by KairoFrame, one
 // after the other. The page only asks for them and shows how it goes (/api/films): closing or reloading it changes nothing.
 let filmTimer = 0;
-const STYLES = [["poetic", "诗意", "poetic"], ["plain", "简洁", "plain"], ["playful", "俏皮", "playful"], ["family", "写给家人", "for the family"]];
+const STYLES = [["poetic", "诗意", "poetic"], ["plain", "简洁", "plain"], ["playful", "俏皮", "playful"], ["family", "写给家人", "for the family"], ["newyear", "新年", "New Year"]];
 // how an ending can look (ending.js, and the person's own): asked for when the films are shown
-let ENDINGS = [["star", "星图", "Starmap"], ["letter", "信笺", "Letter"], ["credits", "电影字幕", "Credits"], ["numbers", "数字", "Numbers"]];
+let ENDINGS = [["star", "星图", "Starmap"], ["letter", "信笺", "Letter"], ["credits", "电影字幕", "Credits"], ["numbers", "数字", "Numbers"], ["newyear", "新年烟花", "New Year"]];
 async function askLooks() {
   try { ENDINGS = (await api("/api/endings")).templates.map(t => [t.id, t.zh, t.en, t.own]); } catch (e) { return; }
   const j = $("jendt"); if (!j) return;

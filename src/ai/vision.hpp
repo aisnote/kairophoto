@@ -62,7 +62,10 @@ class PersonDetector {
     // people found in the whole picture, else in its four quarters (each 3/5 of it, overlapping: a small figure far away
     // is found there); 0: nobody
     int count(const Image& img, float min_confidence = 0.4f);
+    // where they are: the whole picture and its quarters looked at, the same person perhaps more than once
+    std::vector<FaceBox> boxes(const Image& img, float min_confidence);
   private:
+    std::vector<FaceBox> find(const Image& img, float min_confidence);
     int run(const Image& img, float min_confidence);
     std::unique_ptr<Net> net_;
 };

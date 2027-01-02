@@ -55,6 +55,7 @@ Not: 走过千山万水，看遍世间繁华。(anyone's) Better: 京都去了�
 
 `kairophoto films templates --json` lists them: `star` (the route as a constellation; quiet, suits most), `letter` (a card in
 handwriting; for someone), `credits` (black, like the end of a film; for a long way), `numbers` (the distance counting up; for
-people who like figures), and the person's own.
+people who like figures), `newyear` (Happy New Year, fireworks, the old year's figures turning into the new one's; the line then
+comes two seconds in: keep it short), and the person's own.
 
 To make a new look, read [templates.md](templates.md) first.

@@ -39,7 +39,7 @@ kairophoto journey --video 旅程.mp4            # 旅程影片：過去 5 年�
 
 旅程影片（`journey`，網頁上在「旅程影片」裡，那裡也能重新生成、改名、刪除做過的影片）：按時間一站站飛過去過的地方，顯示年份、地名、日期和幾張照片，最後是整條路線和統計；
 直向 9:16（也可以方形、橫向），可以直接發社群媒體。常住地（每年拍照天數最多的地方，周圍 40 公里內）預設不出現在影片裡，
-`--show-home` 才放進去；照片只用風景、場所類的（文件、卡片、螢幕、物品都不用），預設只用既沒偵測到人臉、也沒偵測到人（背影、遠處的人也算，用 `models/person` 的人物偵測模型）的照片，`--with-people` 才用有人的；按一次次旅行來選：每年最大的那次旅行先進，一次旅行最多 8 站，5 年最多 16 站、10 年 24 站（`--max`）；`--all` 把所有站點都放進去，做成長影片；結尾有一句按足跡挑選的話（`--ending-style poetic|plain|playful|family`，`--ending 自己的話`，`none` 不要，`--ending-template star|letter|credits|numbers`，也可以自己做範本；`--endings` 列出可選的句子），網頁上可以單獨改結尾，不用重做整個影片；也可以讓 Claude Code 來寫（包裡帶 `journey-ending` skill，命令是 `kairophoto films`）；每站至少 10 張照片（`--min`，`--all` 時 1 張就算），附近有大城市時用城市名（「東京」而不是街區名）。背景音樂可選內建的 4 首（CC0，公有領域：`kairophoto journey --music list`）、自己的音樂檔案（`--music 檔案`，網頁上可以從手機選）或不要；
+`--show-home` 才放進去；照片只用風景、場所類的（文件、卡片、螢幕、物品都不用），預設只用既沒偵測到人臉、也沒偵測到人（背影、遠處的人也算，用 `models/person` 的人物偵測模型）的照片，`--with-people` 才用有人的；某一站每張照片都有人時，裁出其中沒有人的部分來用；按一次次旅行來選：每年最大的那次旅行先進，一次旅行最多 8 站，5 年最多 16 站、10 年 24 站（`--max`）；`--all` 把所有站點都放進去，做成長影片；結尾有一句按足跡挑選的話（`--ending-style poetic|plain|playful|family|newyear`，`--ending 自己的話`，`none` 不要，`--ending-template star|letter|credits|numbers|newyear`，也可以自己做範本；`--endings` 列出可選的句子），網頁上可以單獨改結尾，不用重做整個影片；也可以讓 Claude Code 來寫（包裡帶 `journey-ending` skill，命令是 `kairophoto films`）；每站至少 10 張照片（`--min`，`--all` 時 1 張就算），附近有大城市時用城市名（「東京」而不是街區名）。背景音樂可選內建的 4 首（CC0，公有領域：`kairophoto journey --music list`）、自己的音樂檔案（`--music 檔案`，網頁上可以從手機選）或不要；
 飛往下一站和照片出現時有輕微音效（`--no-sounds` 關掉，CC0，來自 Kenney）。影片由
 [KairoFrame](https://github.com/aisnote/kairoframe) 生成（需要另外安裝），地圖是 `models/world.json`（Natural Earth，公有領域，
 `tools/make_world.py` 生成）。

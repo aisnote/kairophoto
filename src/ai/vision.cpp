@@ -229,17 +229,31 @@ Faces FaceDetector::detect(const Image& img, float min_conf) {
 
 PersonDetector::PersonDetector(const std::string& xml, const std::string& device, const std::string& cache) : net_(std::make_unique<Net>(xml, device, cache)) {}
 
-int PersonDetector::run(const Image& img, float min_conf) {
+int PersonDetector::run(const Image& img, float min_conf) { return int(find(img, min_conf).size()); }
+
+std::vector<FaceBox> PersonDetector::find(const Image& img, float min_conf) {
     const int S = 512;                                             // 512 x 512, stretched
     const std::vector<float> px = bgr_planes(resize_exact(img, S, S));
     auto out = net_->run({Tensor{Tensor::F32, {1, 3, S, S}, px.data()}});
     const auto& d = out.at(0);                                     // 200 x [image, label, confidence, x0, y0, x1, y1]
-    int n = 0;
+    std::vector<FaceBox> v;
     for (size_t i = 0; i + 7 <= d.size(); i += 7) {
         if (d[i] < 0) break;                                       // the list ends with -1
-        if (d[i + 2] >= min_conf && d[i + 5] > d[i + 3] && d[i + 6] > d[i + 4]) n++;
+        if (d[i + 2] >= min_conf && d[i + 5] > d[i + 3] && d[i + 6] > d[i + 4]) v.push_back({d[i + 3], d[i + 4], d[i + 5], d[i + 6], d[i + 2]});
     }
-    return n;
+    return v;
+}
+
+std::vector<FaceBox> PersonDetector::boxes(const Image& img, float min_conf) {
+    std::vector<FaceBox> v = find(img, min_conf);
+    if (img.w < 400 || img.h < 400) return v;
+    const int w = img.w * 3 / 5, h = img.h * 3 / 5;
+    for (int q = 0; q < 4; q++) {
+        const int x0 = (q & 1) ? img.w - w : 0, y0 = (q & 2) ? img.h - h : 0;
+        for (const FaceBox& b : find(crop(img, x0, y0, w, h), min_conf))
+            v.push_back({(float(x0) + b.x0 * float(w)) / float(img.w), (float(y0) + b.y0 * float(h)) / float(img.h), (float(x0) + b.x1 * float(w)) / float(img.w), (float(y0) + b.y1 * float(h)) / float(img.h), b.conf});
+    }
+    return v;
 }
 
 int PersonDetector::count(const Image& img, float min_conf) {

@@ -72,6 +72,15 @@ Image resize_fit(const Image& src, int max_long) {
 
 // EXIF orientation: 1 as is, 2 mirrored, 3 turned 180, 4 flipped, 5 transposed, 6 turned 90 clockwise, 7 transversed,
 // 8 turned 90 counter-clockwise
+Image crop(const Image& src, int x, int y, int w, int h) {
+    x = std::clamp(x, 0, src.w); y = std::clamp(y, 0, src.h);
+    Image out;
+    out.w = std::clamp(w, 0, src.w - x); out.h = std::clamp(h, 0, src.h - y);
+    out.rgb.resize(size_t(out.w) * out.h * 3);
+    for (int r = 0; r < out.h && out.w; r++) std::copy_n(&src.rgb[(size_t(y + r) * src.w + x) * 3], size_t(out.w) * 3, &out.rgb[size_t(r) * out.w * 3]);
+    return out;
+}
+
 Image orient(const Image& src, int o) {
     if (o <= 1 || o > 8 || src.empty()) return src;
     const bool swap = o >= 5;

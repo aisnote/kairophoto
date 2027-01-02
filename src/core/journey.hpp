@@ -35,9 +35,10 @@ struct JourneyOptions {
 json::Value journey(Library& lib, const JourneyOptions& o);
 
 // What the way adds up to: {stops, cities, countries, years_text (of the first and the last stop), years (between them), km (stop to stop, in
-// straight lines), first, last, north, south, top {place, place_en, lat}, top_times}
+// straight lines), first, last, north, south, top {place, place_en, lat}, top_times,
+// new_year (the coming one from July on, else this one)}
 json::Value journey_facts(const json::Value& journey);
-// Lines that sum it up, those that say most about this way first. style: poetic ("" too), plain, playful, family
+// Lines that sum it up, those that say most about this way first. style: poetic ("" too), plain, playful, family, newyear
 std::vector<std::string> journey_endings(const json::Value& facts, const std::string& lang, const std::string& style);
 struct EndingLine { const char* kind; std::string style; const char* text; };
 const std::vector<EndingLine>& japanese_endings();       // lines_ja.cpp
@@ -83,7 +84,7 @@ bool make_film(Library& lib, const json::Value& journey, const JourneyFilm& film
 // How an ending can look: ending.js's, and one's own: <catalogue>/journey/endings/<id>.js, the first line
 // "// KairoPhoto ending: <id> | <Chinese name> | <English name>" (.claude/skills/journey-ending/templates.md)
 struct EndingLook { std::string id, zh, en, file; };
-inline const EndingLook kEndings[] = {{"star", "星图", "Starmap", ""}, {"letter", "信笺", "Letter", ""}, {"credits", "电影字幕", "Credits", ""}, {"numbers", "数字", "Numbers", ""}};
+inline const EndingLook kEndings[] = {{"star", "星图", "Starmap", ""}, {"letter", "信笺", "Letter", ""}, {"credits", "电影字幕", "Credits", ""}, {"numbers", "数字", "Numbers", ""}, {"newyear", "新年烟花", "New Year", ""}};
 std::string own_endings_dir(Library& lib);
 std::vector<EndingLook> own_endings(Library& lib);
 bool known_ending(Library& lib, const std::string& id);

@@ -3,17 +3,19 @@
 // line is only used when what it speaks of is there: {years} from 2 on, {cities} from 3, {countries} from 2, {km} from 1000...
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <map>
 #include <numbers>
 #include <set>
 #include "core/journey.hpp"
 #include "core/lang.hpp"
+#include "platform/platform.hpp"
 
 namespace kp {
 using json::Value;
 
 namespace {
-// kind: what makes the line fit (see strength()); style: poetic, plain, playful, family
+// kind: what makes the line fit (see strength()); style: poetic, plain, playful, family, newyear
 const std::vector<EndingLine>& chinese() {
     static const std::vector<EndingLine> v = {
         {"laps", "poetic", "走过的路连起来，够绕地球{laps}圈，而每一圈，都记得回来。"},
@@ -42,6 +44,11 @@ const std::vector<EndingLine>& chinese() {
         {"years", "playful", "{cities}座城已打卡，行李箱申请休假。"},
         {"any", "playful", "地球很大，还好，我们有假期。"},
         {"any", "playful", "充电宝和好奇心，都还剩一格，够再走一程。"},
+        {"way", "newyear", "从{first}，到{last}，旧年走到这里，新年从这里出发。"},
+        {"countries", "newyear", "{cities}座城的风，都吹进了，新的一年。"},
+        {"far", "newyear", "把约{km}公里折成一封信，寄给{year}。"},
+        {"any", "newyear", "去年的路还亮着，新年的第一步，已经在路上。"},
+        {"any", "newyear", "愿{year}的地图上，还有许多，没去过的地方。"},
         {"years", "family", "{years}年里去过的地方，都想和你们，再去一次。"},
         {"countries", "family", "{cities}座城看下来，最好的风景，一直走在我身边。"},
         {"any", "family", "这些路，因为有你们，才叫旅行。"},
@@ -76,6 +83,11 @@ const std::vector<EndingLine>& english() {
         {"often", "playful", "{top}, {times} times. They should give us a loyalty card."},
         {"years", "playful", "{cities} cities later, the suitcase has asked for a holiday."},
         {"any", "playful", "It is a big planet. Luckily, there are weekends."},
+        {"way", "newyear", "From {first} to {last}: the old year ends here, and the new one sets out."},
+        {"countries", "newyear", "The wind of {cities} cities, blowing into the new year."},
+        {"far", "newyear", "About {km} km, folded into a letter and sent to {year}."},
+        {"any", "newyear", "Last year's roads are still lit; the first step of the new one is on its way."},
+        {"any", "newyear", "May the map of {year} still have many places we have not been."},
         {"years", "family", "{years} years of places, and I would go to every one again with you."},
         {"countries", "family", "{cities} cities, and the best view was always the one beside me."},
         {"any", "family", "They were only roads. You made them journeys."},
@@ -131,6 +143,9 @@ Value journey_facts(const Value& j) {
     f.set("km", int64_t(std::llround(km)));                       // from stop to stop in a straight line: less than was travelled
     f.set("first", place(0)); f.set("last", place(s.size() - 1));
     f.set("north", place(north)); f.set("south", place(south));
+    std::tm now{};
+    platform::local_tm(platform::now_ms() / 1000, now);
+    f.set("new_year", now.tm_year + 1900 + (now.tm_mon >= 6 ? 1 : 0));
     f.set("top", place(top)); f.set("top_times", int64_t(times[s[top]["place"].str()]));
     return f;
 }
@@ -152,7 +167,7 @@ std::vector<std::string> journey_endings(const Value& f, const std::string& lang
         {"years", years >= 2 ? 1 + 0.15 * double(std::min<int64_t>(years, 12)) : 0}, {"way", first != last ? 0.9 : 0}};
     const std::map<std::string, std::pair<bool, std::string>> fill = {
         {"{years}", {years >= 2, number(lang, years)}}, {"{cities}", {cities >= 3, number(lang, cities) + (lang == "ja" && cities < 10 ? "つ" : "")}}, {"{countries}", {countries >= 2, number(lang, countries) + (lang == "ja" && countries < 10 ? "つ" : "")}},
-        {"{km}", {km >= 1000, distance(lang, km)}}, {"{times}", {times >= 3, number(lang, times)}}, {"{top}", {!top.empty(), top}},
+        {"{km}", {km >= 1000, distance(lang, km)}}, {"{year}", {f["new_year"].integer() > 0, std::to_string(f["new_year"].integer())}}, {"{times}", {times >= 3, number(lang, times)}}, {"{top}", {!top.empty(), top}},
         {"{laps}", {laps >= 1, lang != "en" ? number(lang, laps) : laps == 1 ? "once" : laps == 2 ? "twice" : number(lang, laps) + " times"}},
         {"{first}", {!first.empty(), first}}, {"{last}", {!last.empty(), last}}, {"{north}", {!up.empty(), up}}, {"{south}", {!down.empty(), down}}};
     struct Found { double w; std::string text; };

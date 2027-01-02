@@ -328,7 +328,7 @@ int cmd_journey(int argc, char** argv) {
          (o.hide_home ? "; where you live is left out (--show-home keeps it)" : "") + "\n";
     const std::string ending_lang = a.get("lang", "zh"), style = a.get("ending-style", "poetic");
     if (!known_lang(ending_lang)) throw Usage("--lang zh, tw, ja or en");
-    if (style != "poetic" && style != "plain" && style != "playful" && style != "family") throw Usage("--ending-style poetic, plain, playful or family");
+    if (style != "poetic" && style != "plain" && style != "playful" && style != "family" && style != "newyear") throw Usage("--ending-style poetic, plain, playful, family or newyear");
     const Value facts = journey_facts(j);
     const auto endings = journey_endings(facts, ending_lang, style);
     if (a.has("endings")) {                            // what the way adds up to, and lines that say it
@@ -908,7 +908,7 @@ const Command kCommands[] = {
     {"films", "the journey films that the web page keeps, and their endings (the page's program has to be running: kairophoto serve)",
      "kairophoto films [--json]                       the films: id, state, title, stops, ending, can_end\n"
      "kairophoto films make [--years 5] [--all] [...]  one more, with the choices of `kairophoto journey` [--wait]\n"
-     "kairophoto films facts ID [--style poetic|plain|playful|family]   what its way adds up to, its places, and lines that say it\n"
+     "kairophoto films facts ID [--style poetic|plain|playful|family|newyear]   what its way adds up to, its places, and lines that say it\n"
      "kairophoto films ending ID --text TEXT [--template ID] [--wait]   another ending; only the last part is made again. --style: one chosen here; --none: numbers only\n"
      "kairophoto films preview ID [--text TEXT] [--template ID] [--size 1920x1080] [--at SECONDS] --o FILE.jpg   a picture of an ending; changes nothing\n"
      "kairophoto films templates                       how an ending can look, and the folder for one's own\n"
@@ -928,7 +928,7 @@ const Command kCommands[] = {
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--all] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|tw|ja|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
-     "                   [--ending TEXT|none] [--ending-style poetic|plain|playful|family] [--ending-template star|letter|credits|numbers|ID]; --endings: the lines to choose from\n"
+     "                   [--ending TEXT|none] [--ending-style poetic|plain|playful|family|newyear] [--ending-template star|letter|credits|numbers|newyear|ID]; --endings: the lines to choose from\n"
      "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"
      "  --from/--to: whole months (2021-03) or years (2021), both included; without --to: up to this month\n"

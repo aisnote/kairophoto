@@ -68,6 +68,7 @@ constexpr int64_t kStopGap = 7 * 86400; // ...with no more than this between two
 constexpr int kHomeDays = 20;           // a year's home: the place of most days with pictures, if at least this many
 constexpr int64_t kTripGap = 2;         // days between two stops of one trip, at most
 constexpr size_t kTripStops = 8;        // stops of one trip, at most
+constexpr int kPartLooks = 30;          // ...and looks for a part without people in, when every photo of a stop has some
 constexpr int kPeopleLooks = 40;        // no_people: photos of a stop the person detector looks at, at most
 constexpr double kCityKm = 20;          // a stop is named after the largest city this near its middle, when there is one
 
@@ -81,16 +82,18 @@ struct Pic {
     int persons;        // people the person detector found; -1: not looked yet
     bool scenic;        // what CLIP sees is mostly a landscape or a place, not a document, a screen, a card, a thing
     bool of_people;     // ...or mostly people (shown only with with_people)
+    bool safe;          // whatever it shows, it is no document, screen, card or thing: a part of it may be shown
 };
 // What CLIP sees (ai_labels, shares adding up to 1): a photo for the film shows a landscape or a place (or, when people
 // may be shown, people), never mostly a document, a screen or a thing (a bank card, a receipt...). No labels yet: none.
-void scene_of(const std::string& labels, uint32_t flags, bool& scenic, bool& of_people) {
-    scenic = of_people = false;
+void scene_of(const std::string& labels, uint32_t flags, bool& scenic, bool& of_people, bool& safe) {
+    scenic = of_people = safe = false;
     if (labels.empty() || (flags & (kDocument | kScreenshot | kNoCamera | kDark | kOverexposed | kBlurry))) return;
     try {
         const Value v = Value::parse(labels);
         const double land = v["landscape"].num() + v["place"].num(), people = v["people"].num();
         if (v["document"].num() >= 0.15 || v["screen"].num() >= 0.15 || v["object"].num() >= 0.3 || v["art"].num() >= 0.3) return;
+        safe = true;
         scenic = land >= 0.5;
         of_people = land + people >= 0.6;
     } catch (...) {}
@@ -197,8 +200,8 @@ Value journey(Library& lib, const JourneyOptions& o) {
             PlaceSum& p = places[it->second];
             p.lat += s.f64(5); p.lon += s.f64(6); p.n++;
             pics.push_back(Pic{s.i64(0), s.i64(1), day_of(s.i64(1)), it->second, s.f64(5), s.f64(6), s.f64(9), flags, s.i64(8) != 0, s.i64(10) != 0,
-                                       s.i64(11) != 0 || (flags & (kPeople | kSelfie)) != 0, int(s.i64(12)), false, false});
-            scene_of(s.text(13), flags, pics.back().scenic, pics.back().of_people);
+                                       s.i64(11) != 0 || (flags & (kPeople | kSelfie)) != 0, int(s.i64(12)), false, false, false});
+            scene_of(s.text(13), flags, pics.back().scenic, pics.back().of_people, pics.back().safe);
         }
     }
     for (auto& p : places) if (p.n) { p.lat /= double(p.n); p.lon /= double(p.n); }
@@ -331,7 +334,7 @@ Value journey(Library& lib, const JourneyOptions& o) {
         const PlaceSum& pl = places[n.main];
         // the photos shown: landscapes and places only (scene_of(); with_people: people too), the sharpest first, none
         // suggested for deletion if it can be helped; not two taken within a minute of each other. no_people: none with
-        // anyone in it (nor any the AI has not looked at); a stop with none left shows no photos
+        // anyone in it (nor any the AI has not looked at). A stop with none left: parts of its other photos, below
         std::vector<size_t> order;
         for (size_t i : st.pics) {
             const Pic& p = pics[i];
@@ -371,6 +374,35 @@ Value journey(Library& lib, const JourneyOptions& o) {
             }
             picks.push(pics[i].id);
             at.push_back(pics[i].taken);
+        }
+        // people in every photo there: the parts of them where nobody is, the best few
+        if (!picks.size() && o.picks > 0 && o.no_people && person_check) {
+            std::vector<size_t> rest;
+            for (size_t i : st.pics) if (!pics[i].video && pics[i].safe) rest.push_back(i);
+            std::stable_sort(rest.begin(), rest.end(), [&](size_t a, size_t b) { return score(pics[a]) > score(pics[b]); });
+            struct Found { PhotoPart part; size_t i; };
+            std::vector<Found> found;
+            int looked = 0;
+            for (size_t i : rest) {
+                if (looked++ >= kPartLooks || (o.stop && o.stop->load())) break;
+                const Value f = lib.file(pics[i].id);
+                PhotoPart part;
+                const int got = part_without_people(lib, f["path"].str(), f["ext"].str(), part);
+                if (got == -2) break;
+                if (got == 1) found.push_back({part, i});
+            }
+            std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.part.worth > b.part.worth; });
+            for (auto& x : found) {
+                if (int(picks.size()) >= o.picks) break;
+                bool near = false;
+                for (int64_t t : at) if (std::llabs(t - pics[x.i].taken) < 60) near = true;
+                if (near) continue;
+                auto r4 = [](double v) { return std::round(v * 10000) / 10000; };
+                Value c = Value::array();
+                for (double v : {x.part.x, x.part.y, x.part.w, x.part.h}) c.push(r4(v));
+                picks.push(Value::object({{"id", pics[x.i].id}, {"part", c}}));
+                at.push_back(pics[x.i].taken);
+            }
         }
         auto r3 = [](double v) { return std::round(v * 1000) / 1000; };
         out.push_back(Value::object({{"place", n.name}, {"place_en", n.name_en}, {"country", n.cc}, {"lat", r3(pl.lat)}, {"lon", r3(pl.lon)},
@@ -516,13 +548,25 @@ Value timed(const Value& j, const JourneyFilm& film) {
 Value photos_of(Library& lib, const Value& stop, const Tools& tools, const std::string& assets) {
     const std::string sep = platform::native("/");
     Value files = Value::array();
-    for (auto& id : stop["picks"].items()) {
+    for (auto& pick : stop["picks"].items()) {
+        const bool part = pick.has("part");                  // a part of the photo: {id, part: [x, y, w, h]}, of the picture as shown
+        const Value id = part ? pick["id"] : pick;
         const Value f = lib.file(id.integer());
         if (f.is_null() || f["thumb"].str().empty()) continue;
         const std::string key = f["thumb"].str(), prev = lib.preview_path(key);
         std::string err, bytes;
         if (!platform::exists(prev) && !make_preview(f["path"].str(), f["ext"].str(), f["kind"].str(), prev, tools, err))
             lib.log("journey", f["path"].str(), "the large picture could not be made: " + err);
+        if (part) {
+            Decoded d;
+            const auto& c = pick["part"].items();
+            if (c.size() != 4 || !platform::read_file(f["path"].str(), bytes, err) || !decode_small(f["ext"].str(), bytes, 2400, d, err)) { lib.log("journey", f["path"].str(), "a part of it could not be made: " + err); continue; }
+            const Image cut = crop(d.img, int(c[0].num() * d.img.w), int(c[1].num() * d.img.h), int(c[2].num() * d.img.w), int(c[3].num() * d.img.h));
+            const std::string name = "p" + std::to_string(id.integer()) + "-part.webp";
+            if (cut.empty() || !write_text(assets + sep + name, encode_webp(resize_fit(cut, 1200), 90.f), err)) continue;
+            files.push("assets/" + name);
+            continue;
+        }
         const std::string src = platform::exists(prev) ? prev : lib.thumb_path(key);
         const std::string name = "p" + std::to_string(id.integer()) + ".webp";
         if (!platform::read_file(src, bytes, err) || !write_text(assets + sep + name, bytes, err)) {

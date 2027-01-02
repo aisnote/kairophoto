@@ -1,5 +1,6 @@
 // ai_pass.cpp — faces, zero-shot labels and CLIP embeddings for every catalogued file, from its thumbnail.
 #include "core/ai_pass.hpp"
+#include "core/features.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -226,6 +227,95 @@ int shows_people(Library& lib, const std::string& path, const std::string& ext) 
     if (!platform::read_file(path, bytes, err) || !decode_small(ext, bytes, 1600, d, err)) return -1;
     std::lock_guard<std::mutex> l(e->persons_mu);
     return e->persons->count(d.img) > 0 ? 1 : 0;
+}
+
+// the share of each label (labels()) in what a picture shows
+static std::vector<double> label_shares(Engine& e, const Image& img) {
+    struct P { size_t label; std::vector<float> v; };
+    static std::mutex mu;
+    static std::vector<P> prompts;
+    {
+        std::lock_guard<std::mutex> l(mu);
+        if (prompts.empty()) for (size_t i = 0; i < labels().size(); i++) for (const char* p : labels()[i].prompts) prompts.push_back({i, e.clip->text(p)});
+    }
+    const std::vector<float> v = e.clip->image(img);
+    std::vector<double> logit, share(labels().size(), 0.0);
+    double mx = -1e9, sum = 0;
+    for (auto& p : prompts) {
+        double d = 0;
+        for (size_t j = 0; j < size_t(ai::kEmbedDim); j++) d += double(v[j]) * p.v[j];
+        logit.push_back(100 * d);
+        mx = std::max(mx, 100 * d);
+    }
+    for (auto& x : logit) { x = std::exp(x - mx); sum += x; }
+    for (size_t i = 0; i < prompts.size(); i++) share[prompts[i].label] += logit[i] / sum;
+    return share;
+}
+
+int part_without_people(Library& lib, const std::string& path, const std::string& ext, PhotoPart& best) {
+    if (!ai::available()) return -2;
+    Engine* e = nullptr;
+    try { e = &engine(lib, device_of(lib, "")); } catch (...) { return -2; }
+    if (!e->persons) return -2;
+    std::string bytes, err;
+    Decoded d;
+    if (!platform::read_file(path, bytes, err) || !decode_small(ext, bytes, 1600, d, err)) return -1;
+    const Image& img = d.img;
+    const int W = img.w, H = img.h;
+    if (W < 500 || H < 500) return 0;
+    std::lock_guard<std::mutex> l(e->persons_mu);
+    // everyone, unsure finds too, with room around them (an arm, a shadow, hair)
+    std::vector<ai::FaceBox> people = e->persons->boxes(img, 0.18f);
+    for (auto& f : e->faces->boxes(img, 0.3f)) people.push_back({f.x0 - (f.x1 - f.x0), f.y0 - (f.y1 - f.y0) * 0.5f, f.x1 + (f.x1 - f.x0), f.y1 + (f.y1 - f.y0) * 2, f.conf});
+    for (auto& b : people) { const float mx = (b.x1 - b.x0) * 0.25f + 0.02f, my = (b.y1 - b.y0) * 0.12f + 0.02f; b.x0 -= mx; b.x1 += mx; b.y0 -= my; b.y1 += my; }
+    // how much there is to see: the edges, summed from the corner
+    std::vector<double> sum(size_t(W + 1) * (H + 1), 0.0);
+    auto grey = [&](int x, int y) { const uint8_t* p = &img.rgb[(size_t(y) * W + x) * 3]; return 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]; };
+    for (int y = 0; y < H; y++) {
+        double row = 0;
+        for (int x = 0; x < W; x++) {
+            if (x + 1 < W && y + 1 < H) row += std::min(60.0, std::fabs(grey(x + 1, y) - grey(x, y)) + std::fabs(grey(x, y + 1) - grey(x, y)));
+            sum[size_t(y + 1) * (W + 1) + x + 1] = sum[size_t(y) * (W + 1) + x + 1] + row;
+        }
+    }
+    struct Cut { int x, y, w, h; double v; };
+    std::vector<Cut> cuts;
+    const double aspect = 0.96, most = std::min(double(H), W / aspect);      // the film's cards
+    for (double f : {1.0, 0.86, 0.74, 0.63, 0.54, 0.46, 0.39}) {
+        const int h = int(most * f), w = int(h * aspect);
+        if (h < 380 || w < 380) break;
+        for (int yi = 0; yi <= 8; yi++) for (int xi = 0; xi <= 10; xi++) {
+            const int x = (W - w) * xi / 10, y = (H - h) * yi / 8;
+            bool free = true;
+            for (auto& b : people) if (b.x0 * W < x + w && b.x1 * W > x && b.y0 * H < y + h && b.y1 * H > y) { free = false; break; }
+            if (!free) continue;
+            const double edges = (sum[size_t(y + h) * (W + 1) + x + w] - sum[size_t(y) * (W + 1) + x + w] - sum[size_t(y + h) * (W + 1) + x] + sum[size_t(y) * (W + 1) + x]) / (double(w) * h);
+            cuts.push_back({x, y, w, h, std::pow(f, 1.1) * std::min(1.0, 0.25 + edges / 14)});
+        }
+    }
+    std::stable_sort(cuts.begin(), cuts.end(), [](const Cut& a, const Cut& b) { return a.v > b.v; });
+    std::vector<Cut> tried;
+    best.worth = 0;
+    for (auto& c : cuts) {
+        if (tried.size() >= 5) break;
+        bool same = false;                                   // much like one looked at already
+        for (auto& t : tried) {
+            const double iw = std::max(0, std::min(c.x + c.w, t.x + t.w) - std::max(c.x, t.x)), ih = std::max(0, std::min(c.y + c.h, t.y + t.h) - std::max(c.y, t.y));
+            if (iw * ih > 0.55 * (double(c.w) * c.h + double(t.w) * t.h - iw * ih)) same = true;
+        }
+        if (same) continue;
+        tried.push_back(c);
+        const Image part = crop(img, c.x, c.y, c.w, c.h);
+        if (compute_features(part).sharpness < kBlurryBelow) continue;             // what lay behind them, out of focus
+        if (e->persons->count(part, 0.25f) > 0 || !e->faces->boxes(part, 0.35f).empty()) continue;
+        const std::vector<double> s = label_shares(*e, part);
+        auto share = [&](const char* n) { for (size_t i = 0; i < labels().size(); i++) if (std::string(labels()[i].name) == n) return s[i]; return 0.0; };
+        if (share("document") >= 0.12 || share("screen") >= 0.12 || share("art") >= 0.3 || share("object") >= 0.45 || share("people") >= 0.3) continue;
+        const double shows = share("landscape") + 0.7 * share("place") + 0.8 * share("food") + share("pet");
+        if (shows < 0.35) continue;
+        if (c.v * shows > best.worth) best = {double(c.x) / W, double(c.y) / H, double(c.w) / W, double(c.h) / H, c.v * shows};
+    }
+    return best.worth > 0 ? 1 : 0;
 }
 
 // device CUDA that fell back to the CPU: said so in the report

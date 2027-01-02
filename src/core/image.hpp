@@ -39,6 +39,7 @@ bool is_video_ext(const std::string& ext);    // through ffmpeg
 bool is_other_still_ext(const std::string& ext);   // still pictures decoded through ffmpeg (gif, bmp, tiff)
 
 Image resize_fit(const Image& src, int max_long);  // area average; never enlarges
+Image crop(const Image& src, int x, int y, int w, int h);      // the part inside the picture
 Image orient(const Image& src, int exif_orientation);   // 1..8
 std::string encode_webp(const Image& img, float quality);
 // A baseline JPEG as cameras write it (JFIF, 4:2:0), without metadata; "" when it fails. For pictures people save: phones'

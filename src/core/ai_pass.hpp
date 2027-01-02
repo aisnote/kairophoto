@@ -38,6 +38,11 @@ std::vector<float> text_embedding(Library& lib, const std::string& text);
 // Whether a photo shows anyone, from the side, from behind or far away too (person-detection-0202 on the picture decoded
 // at about 1600 px, whole and by quarters): 1 yes, 0 nobody, -1 it cannot be read, -2 no person model or no AI runtime
 int shows_people(Library& lib, const std::string& path, const std::string& ext);
+// The best part of a photo with nobody in it, nearly square, as parts of the picture (for a film's stop where every photo has
+// people): away from every person and face found, looked at again by itself, and showing a landscape, a place, food or a pet,
+// not a document, a screen or a thing. worth: to choose among photos. 1 found, 0 none, -1 cannot be read, -2 no models
+struct PhotoPart { double x = 0, y = 0, w = 1, h = 1, worth = 0; };
+int part_without_people(Library& lib, const std::string& path, const std::string& ext, PhotoPart& part);
 // what ai_pass would say about the AI: available, models folder, device (for doctor and status)
 AiReport ai_status(Library& lib);
 
