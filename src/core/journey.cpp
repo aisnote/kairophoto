@@ -21,6 +21,7 @@
 namespace kp {
 extern const char* kJourneyHtml;
 extern const char* kEndingJs;
+extern const char* kBookendsJs;
 using json::Value;
 
 namespace {
@@ -541,7 +542,28 @@ Value timed(const Value& j, const JourneyFilm& film) {
     data.set("homes", Value::array());           // where one lives stays out of the film's folder
     data.set("facts", journey_facts(j));
     if (!film.ending.empty()) data.set("ending", Value::object({{"text", film.ending}, {"template", film.ending_template}}));
+    if (!film.opening.empty()) data.set("opening", journey_opening(j, film.lang, film.opening, film.opening_own));
+    if (!film.closing.empty()) data.set("closing", journey_closing(j, film.lang, film.opening, !film.ending.empty() && film.ending_template == "newyear", film.brand, film.opening_own, film.closing == "own" ? film.closing_own : Value()));
     return data;
+}
+double opening_of(const Value& data) { return data.has("opening") ? data["opening"]["seconds"].num() : 0; }
+double closing_of(const Value& data) { return data.has("closing") ? data["closing"]["seconds"].num() : 0; }
+// the sounds of the opening and the closing: {name in models/sounds, when}, in seconds from the whole film's start
+std::vector<std::pair<std::string, double>> book_sounds(const Value& data) {
+    std::vector<std::pair<std::string, double>> v;
+    if (data.has("opening")) {
+        const Value o = data["opening"];
+        v.push_back({o.has("board") ? "open-twist" : "open-globe", 0});
+        const size_t levels = o.has("board") ? o["board"]["levels"].size() : 0;
+        if (levels == 2) v.push_back({"flip", 2.86});
+        if (levels == 3) { v.push_back({"flip", 2.72}); v.push_back({"flip", 3.16}); }
+    }
+    if (data.has("closing")) {
+        const double at = opening_of(data) + data["duration"].num();
+        v.push_back({"close", at});
+        if (data["closing"].has("board") || data["closing"].has("year_to")) v.push_back({"flip", at + (data["closing"].has("board") ? 3.14 : 3.0)});
+    }
+    return v;
 }
 
 // the photos of a stop: each one's large picture (made now when it was never opened), copied into the project's assets
@@ -592,7 +614,7 @@ std::string own_scripts(Library& lib) {
     return s;
 }
 
-bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, const Value& data, double seconds, const std::string& audio, const std::string& world, std::string& error) {
+bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, const Value& data, double seconds, const std::string& audio, const std::string& world, std::string& error, bool blur = false) {
     const std::string sep = platform::native("/"), assets = dir + sep + "assets";
     char dur[32];
     // whole frames, and a hair more: KairoFrame rounds down, and a part a frame short would put the next ones out of step
@@ -601,6 +623,7 @@ bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, c
     html = replace_all(html, "{{H}}", std::to_string(film.height));
     html = replace_all(html, "{{D}}", dur);
     html = replace_all(html, "{{LANG}}", html_lang(film.lang));
+    html = replace_all(html, "{{FX}}", blur ? " data-kf-fx=\"motion-blur(samples: 6, shutter: 180)\"" : "");
     own_fonts(html, film.lang, models_dir(lib) + sep + "fonts", dir);
     html = replace_all(html, "{{AUDIO}}", audio);
     html = replace_all(html, "{{ENDINGS}}", own_scripts(lib));
@@ -608,7 +631,7 @@ bool write_page(Library& lib, const std::string& dir, const JourneyFilm& film, c
         std::string js;
         if (!platform::read_file(e.file, js, error) || !write_text(assets + sep + "my-" + e.id + ".js", js, error)) return false;
     }
-    return write_text(dir + sep + "index.html", html, error) && write_text(assets + sep + "lang.js", lang_js(), error) && write_text(assets + sep + "ending.js", kEndingJs, error) &&
+    return write_text(dir + sep + "index.html", html, error) && write_text(assets + sep + "lang.js", lang_js(), error) && write_text(assets + sep + "ending.js", kEndingJs, error) && write_text(assets + sep + "bookends.js", kBookendsJs, error) &&
            write_text(assets + sep + "data.js", "window.KP_JOURNEY = " + data.dump() + ";\n", error) &&
            write_text(assets + sep + "world.js", "window.KP_WORLD = " + world + ";\n", error);
 }
@@ -632,6 +655,7 @@ std::string ending_page(Library& lib, const JourneyFilm& film) {
     std::string html = replace_all(kJourneyHtml, "{{W}}", std::to_string(film.width));
     html = replace_all(html, "{{H}}", std::to_string(film.height));
     html = replace_all(html, "{{D}}", "10");
+    html = replace_all(html, "{{FX}}", "");
     html = replace_all(html, "{{LANG}}", html_lang(film.lang));
     own_fonts(html, film.lang, models_dir(lib) + platform::native("/fonts"), "");
     html = replace_all(html, "{{ENDINGS}}", own_scripts(lib));
@@ -670,6 +694,26 @@ bool known_ending(Library& lib, const std::string& id) {
     for (auto& e : kEndings) if (e.id == id) return true;
     for (auto& e : own_endings(lib)) if (e.id == id) return true;
     return false;
+}
+
+bool bookend_picture(Library& lib, const Value& j, const JourneyFilm& film, bool closing, double at, const std::string& out, std::string& error) {
+    namespace fs = std::filesystem;
+    const std::string kf = find_kairoframe(), sep = platform::native("/");
+    if (kf.empty()) { error = "KairoFrame is not installed (it draws the picture): https://github.com/aisnote/kairoframe"; return false; }
+    Value data = timed(j, film);
+    const double long_ = closing ? closing_of(data) : opening_of(data), end = data["duration"].num();
+    if (long_ <= 0) { error = closing ? "the film has no closing" : "the film has no opening"; return false; }
+    data.set("t0", closing ? end : -long_); data.set("t1", closing ? end + long_ : 0.0);
+    std::string world, got, bytes;
+    if (!world_map(lib, world, error)) return false;
+    const std::string dir = lib.data() + platform::native("/journey/picture-") + platform::random_token(4), png = dir + sep + "picture.png";
+    struct Clean { fs::path p; ~Clean() { std::error_code e; fs::remove_all(p, e); } } clean{path_of(dir)};
+    if (!platform::make_dirs(dir + sep + "assets") || !write_page(lib, dir, film, data, long_, "", world, error)) { if (error.empty()) error = "cannot make the folder " + dir; return false; }
+    char when[32];
+    std::snprintf(when, sizeof when, "%.2f", std::clamp(at, 0.0, long_ - 0.04));
+    Image img;
+    if (!platform::run({kf, "frame", dir, "--at", when, "-o", png, "--json"}, got, 3 * 60 * 1000, error) || !platform::read_file(png, bytes, error) || !decode_png(bytes, img, error)) { error = "the picture could not be drawn: " + error; return false; }
+    return write_text(out, encode_jpeg(resize_fit(img, 1280), 90), error);
 }
 
 bool ending_picture(Library& lib, const Value& j, const JourneyFilm& film, double at, const std::string& out, std::string& error) {
@@ -733,7 +777,8 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
         }, [](const std::string&, const std::string&) {});
         for (auto& p : stale) platform::remove_file(p);
     }
-    const double duration = data["duration"].num();
+    const double opening = opening_of(data), closing = closing_of(data), body = data["duration"].num(), duration = opening + body + closing;
+    data.set("t0", -opening); data.set("t1", body + closing);
 
     // the sound: the music under the whole film (faded in and out), a whoosh for each flight, a pop for each photo
     std::string audio;
@@ -745,7 +790,9 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
     if (!film.music.empty()) {
         const std::string name = "music." + ext_of(film.music);
         if (!copy_in(film.music, name)) { error = "the music could not be read: " + film.music; return -1; }
-        audio += "<audio src=\"assets/" + name + "\" data-start=\"0\" data-duration=\"" + num(duration) +
+        // the opening and the closing have sounds of their own; without them the music goes all the way
+        const double m0 = film.sounds ? opening : 0, m1 = film.sounds ? opening + body : duration;
+        audio += "<audio src=\"assets/" + name + "\" data-start=\"" + num(m0) + "\" data-duration=\"" + num(m1 - m0) +
                  "\" data-volume=\"0.7\" data-fade-in=\"1\" data-fade-out=\"3\"></audio>\n";
     }
     if (film.sounds) {
@@ -757,10 +804,15 @@ double write_journey_project(Library& lib, const Value& j, const JourneyFilm& fi
         }
         for (auto& s : list.items()) {
             if (!whoosh.empty())
-                audio += "<audio src=\"" + whoosh + "\" data-start=\"" + num(s["s"].num()) + "\" data-duration=\"1.5\" data-volume=\"0.35\"></audio>\n";
+                audio += "<audio src=\"" + whoosh + "\" data-start=\"" + num(opening + s["s"].num()) + "\" data-duration=\"1.5\" data-volume=\"0.35\"></audio>\n";
             if (!pop.empty())
                 for (size_t k = 0; k < s["photos"].size(); k++)      // as each card comes in (journey.html: s.a + .5 + .18 k)
-                    audio += "<audio src=\"" + pop + "\" data-start=\"" + num(s["a"].num() + 0.55 + 0.18 * double(k)) + "\" data-duration=\"1\" data-volume=\"0.3\"></audio>\n";
+                    audio += "<audio src=\"" + pop + "\" data-start=\"" + num(opening + s["a"].num() + 0.55 + 0.18 * double(k)) + "\" data-duration=\"1\" data-volume=\"0.3\"></audio>\n";
+        }
+        for (auto& [name, when] : book_sounds(data)) {
+            const std::string f = sound_file(lib, name);
+            if (f.empty() || !copy_in(f, name + "." + ext_of(f))) continue;
+            audio += "<audio src=\"assets/" + name + "." + ext_of(f) + "\" data-start=\"" + num(when) + "\" data-duration=\"" + num(name == "flip" ? 0.6 : name == "close" ? closing : opening) + "\" data-volume=\"1\"></audio>\n";
         }
     }
     return write_page(lib, dir, film, data, duration, audio, world, error) ? duration : -1;
@@ -781,8 +833,10 @@ bool decode_sound(const std::string& ff, const std::string& path, double most, c
 // The film's sound as a WAV file, a second at a time: the music at 0.7, played again from the start (3 s into each other)
 // when it is shorter, faded in over 1 s and out over 3 s; a whoosh at each flight, a pop at each photo.
 bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const std::string& ff, const std::string& path, const std::atomic<bool>* stop, std::string& error) {
-    const double seconds = data["duration"].num();
+    const double opening = opening_of(data), body = data["duration"].num(), seconds = opening + body + closing_of(data);
     const int64_t total = int64_t(seconds * kRate);
+    // the opening and the closing have sounds of their own; without them the music goes all the way
+    const int64_t m0 = film.sounds ? int64_t(opening * kRate) : 0, m1 = film.sounds ? int64_t((opening + body) * kRate) : total;
     Sound music, whoosh, pop;
     if (!film.music.empty() && !decode_sound(ff, film.music, std::min(seconds + 1, 1800.0), stop, music, error)) { error = "the music could not be read: " + error; return false; }
     std::string none;
@@ -792,9 +846,14 @@ bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const s
     }
     struct Event { int64_t at; const Sound* s; float gain; };
     std::vector<Event> events;
+    std::map<std::string, Sound> own;
+    if (film.sounds) for (auto& [name, when] : book_sounds(data)) {
+        if (!own.count(name)) if (const std::string f = sound_file(lib, name); !f.empty()) decode_sound(ff, f, 7, stop, own[name], none);
+        if (!own[name].empty()) events.push_back({int64_t(when * kRate), &own[name], 1.f});
+    }
     for (auto& s : data["stops"].items()) {
-        if (!whoosh.empty()) events.push_back({int64_t(s["s"].num() * kRate), &whoosh, 0.35f});
-        if (!pop.empty()) for (size_t k = 0; k < s["photos"].size(); k++) events.push_back({int64_t((s["a"].num() + 0.55 + 0.18 * double(k)) * kRate), &pop, 0.3f});
+        if (!whoosh.empty()) events.push_back({int64_t((opening + s["s"].num()) * kRate), &whoosh, 0.35f});
+        if (!pop.empty()) for (size_t k = 0; k < s["photos"].size(); k++) events.push_back({int64_t((opening + s["a"].num() + 0.55 + 0.18 * double(k)) * kRate), &pop, 0.3f});
     }
     std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.at < b.at; });
 
@@ -813,8 +872,9 @@ bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const s
         const int64_t n = std::min<int64_t>(kRate, total - from);
         std::fill(mix.begin(), mix.end(), 0.f);
         if (len) for (int64_t i = 0; i < n; i++) {
-            const int64_t t = from + i, play = t / turn, at = t % turn;
-            const float in = std::min(1.f, float(t) / kRate), end = std::min(1.f, float(total - t) / (3.f * kRate));
+            const int64_t t = from + i - m0, play = t / turn, at = t % turn;
+            if (t < 0 || t >= m1 - m0) continue;
+            const float in = std::min(1.f, float(t) / kRate), end = std::min(1.f, float(m1 - m0 - t) / (3.f * kRate));
             float l = 0, r = 0;
             auto take = [&](int64_t p, float g) { if (p < len) { l += g * music[size_t(p) * 2]; r += g * music[size_t(p) * 2 + 1]; } };
             const float x = cross && at < cross && play > 0 ? float(at) / float(cross) : 1.f;      // the turn: the one coming in, the one before going out
@@ -822,7 +882,7 @@ bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const s
             if (x < 1) take(turn + at, std::sqrt(1 - x));
             mix[size_t(i) * 2] = l * 0.7f * in * end; mix[size_t(i) * 2 + 1] = r * 0.7f * in * end;
         }
-        while (first < events.size() && events[first].at + 2 * kRate < from) first++;
+        while (first < events.size() && events[first].at + 8 * kRate < from) first++;
         for (size_t k = first; k < events.size() && events[k].at < from + n; k++) {
             const Event& e = events[k];
             const int64_t el = int64_t(e.s->size() / 2);
@@ -842,7 +902,7 @@ bool mix_sound(Library& lib, const Value& data, const JourneyFilm& film, const s
 
 bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tools& tools, const std::string& work, const std::string& out,
                const std::string& poster, const std::function<void(const FilmProgress&)>& progress, const std::atomic<bool>* stop, double& seconds, std::string& error,
-               const std::string& before) {
+               const FilmBefore* before) {
     namespace fs = std::filesystem;
     const std::string sep = platform::native("/"), kf = find_kairoframe(), ff = film_ffmpeg();
     if (kf.empty()) { error = "KairoFrame is not installed (it renders the film): https://github.com/aisnote/kairoframe"; return false; }
@@ -864,48 +924,62 @@ bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tool
 
     Value data = timed(j, film);
     const size_t n = data["stops"].size(), each = 6;
-    FilmProgress p;
-    p.parts = int((n + each - 1) / each);
-    p.seconds = seconds = data["duration"].num();
-    const char* crf = seconds > 300 ? "25" : "21";                       // a long film: smaller, it is to be sent to a phone
-    const auto from_of = [&](size_t i) { return i == 0 ? 0.0 : i >= n ? seconds : data["stops"].items()[i]["s"].num(); };
+    const char* crf = data["duration"].num() > 300 ? "25" : "21";        // a long film: smaller, it is to be sent to a phone
+    const double opening = opening_of(data), body = data["duration"].num(), closing = closing_of(data);
+    const auto from_of = [&](size_t i) { return i == 0 ? 0.0 : i >= n ? body : data["stops"].items()[i]["s"].num(); };
+    // the parts: the opening, some stops at a time, the closing. Each begins with a key frame, so that the film can be cut there
+    enum Kind { kOpening, kStops, kClosing };
+    struct Part { std::string name; double t0, t1; Kind kind; size_t from = 0, to = 0; };
+    std::vector<Part> all;
+    if (opening > 0) all.push_back({"opening", -opening, 0, kOpening});
+    for (size_t from = 0; from < n; from += each) {
+        char name[32];
+        std::snprintf(name, sizeof name, "part-%03d", int(from / each));
+        all.push_back({name, from_of(from), from_of(std::min(n, from + each)), kStops, from, std::min(n, from + each)});
+    }
+    if (closing > 0) all.push_back({"closing", body, body + closing, kClosing});
+    const auto frames = [](double s) { return std::llround(s * kFps); };
     std::string got, parts;
-    size_t start = 0;
-    if (!before.empty() && n > each) {
-        // the film until its last part begins, cut there: each part begins with a key frame
-        start = (n - 1) / each * each;
-        const std::string head = work + sep + "head-0.mp4";
-        if (!platform::exists(head)) {
-            const std::string at = std::to_string(std::llround(from_of(start) * kFps));        // by the frame's number: times may be off by a frame
-            if (!platform::run({ff, "-hide_banner", "-loglevel", "error", "-y", "-i", before, "-map", "0:v", "-c", "copy", "-f", "segment", "-segment_frames", at, "-reset_timestamps", "1", work + sep + "cut-%d.mp4"}, got, 60 * 60 * 1000, error, stop) ||
-                !platform::exists(work + sep + "cut-1.mp4")) return stopped() ? false : failed("the film before could not be taken apart", got);
-            std::error_code ec;
-            fs::rename(path_of(work + sep + "cut-0.mp4"), path_of(head), ec);
-            if (ec) { error = "cannot write " + head; return false; }
-            platform::remove_file(work + sep + "cut-1.mp4");
-        }
-        // as long as it must be? If not (another program made the film, or other options), the whole film is made
+    if (before && !platform::exists(work + sep + "taken.txt")) {
+        // what stays as it was: cut out of the film before, by the frames' numbers (times may be off by one)
+        const size_t last = (n - 1) / each;
+        struct Piece { std::string name; long long frames; };            // frames -1: not known, and not taken
+        std::vector<Piece> pieces;
+        if (before->opening > 0) pieces.push_back({before->new_opening ? "" : "opening", frames(before->opening)});
+        for (auto& x : all) if (x.kind == kStops) pieces.push_back({before->new_ending && x.from / each == last ? "" : x.name, before->new_ending && x.from / each == last ? -1 : frames(x.t1 - x.t0)});
+        if (before->closing > 0 && !before->new_ending) pieces.push_back({before->new_closing ? "" : "closing", frames(before->closing)});
+        std::string at;
+        long long sum = 0;
+        for (size_t i = 0; i + 1 < pieces.size(); i++) at += (i ? "," : "") + std::to_string(sum += pieces[i].frames);
         std::string probe = ff, e;
         probe.replace(probe.rfind("ffmpeg"), 6, "ffprobe");
-        if (!platform::run({probe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", head}, got, 10 * 60 * 1000, e, stop) ||
-            std::atoll(got.c_str()) != std::llround(from_of(start) * kFps)) {
-            if (stopped()) return false;
-            lib.log("journey", before, "its ending cannot be changed alone: the film is made as a whole");
-            platform::remove_file(head);
-            start = 0;
-        } else {
-            parts = "file 'head-0.mp4'\n";
-            p.part = p.parts - 1;
-            p.made = from_of(start);
+        std::vector<std::string> cmd = {ff, "-hide_banner", "-loglevel", "error", "-y", "-i", before->file, "-map", "0:v", "-c", "copy"};
+        if (!at.empty()) for (const std::string& x : {std::string("-f"), std::string("segment"), std::string("-segment_frames"), at, std::string("-reset_timestamps"), std::string("1")}) cmd.push_back(x);
+        cmd.push_back(work + sep + (at.empty() ? "cut-0.mp4" : "cut-%d.mp4"));
+        bool good = platform::run(cmd, got, 60 * 60 * 1000, e, stop);
+        if (stopped()) return false;
+        // as long as they must be? If not (another program made the film, or other options), the whole film is made
+        for (size_t i = 0; good && i < pieces.size(); i++) {
+            const std::string f = work + sep + "cut-" + std::to_string(i) + ".mp4";
+            if (pieces[i].frames < 0) continue;
+            good = platform::run({probe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", f}, got, 10 * 60 * 1000, e, stop) && std::atoll(got.c_str()) == pieces[i].frames;
         }
+        if (stopped()) return false;
+        for (size_t i = 0; i < pieces.size(); i++) {
+            const std::string f = work + sep + "cut-" + std::to_string(i) + ".mp4", to = work + sep + pieces[i].name + ".mp4";
+            std::error_code ec;
+            if (good && !pieces[i].name.empty() && !platform::exists(to) && std::any_of(all.begin(), all.end(), [&](const Part& x) { return x.name == pieces[i].name; })) fs::rename(path_of(f), path_of(to), ec);
+            platform::remove_file(f);
+        }
+        if (!good) lib.log("journey", before->file, "nothing can be taken from it: the film is made as a whole");
+        if (!write_text(work + sep + "taken.txt", good ? "taken" : "nothing", error)) return false;
     }
-    for (size_t from = start; from < n; from += each) {
-        const size_t to = std::min(n, from + each);
-        const double t0 = from_of(from), t1 = from_of(to);
-        char name[32];
-        std::snprintf(name, sizeof name, "part-%03d", p.part);
-        const std::string dir = work + sep + name, done = dir + ".mp4", making = dir + ".new.mp4";
-        parts += "file '" + std::string(name) + ".mp4'\n";
+    FilmProgress p;
+    p.parts = int(all.size());
+    p.seconds = seconds = opening + body + closing;
+    for (auto& x : all) {
+        const std::string dir = work + sep + x.name, done = dir + ".mp4", making = dir + ".new.mp4";
+        parts += "file '" + x.name + ".mp4'\n";
         if (stopped()) return false;
         if (progress) progress(p);
         if (!platform::exists(done)) {
@@ -915,22 +989,22 @@ bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tool
             // the whole route, and the photos of these stops and the one before (still going when this part begins)
             Value part = data, list = Value::array();
             size_t i = 0;
-            for (auto& x : data["stops"].items()) {
-                Value s = x;
-                if (film.photos && i + 1 >= from && i < to) s.set("photos", photos_of(lib, s, tools, assets));
+            for (auto& q : data["stops"].items()) {
+                Value s = q;
+                if (film.photos && x.kind == kStops && i + 1 >= x.from && i < x.to) s.set("photos", photos_of(lib, s, tools, assets));
                 list.push(s);
                 i++;
             }
             part.set("stops", list);
-            part.set("t0", t0);
-            if (!write_page(lib, dir, film, part, t1 - t0, "", world, error)) return false;
+            part.set("t0", x.t0); part.set("t1", x.t1);
+            if (!write_page(lib, dir, film, part, x.t1 - x.t0, "", world, error, x.kind != kStops)) return false;
             if (stopped()) return false;
             error.clear();
             if (!platform::run({kf, "render", dir, "-o", making, "--quality", "standard", "--crf", crf, "--no-skip", "--json"}, got, 60 * 60 * 1000, error, stop) || !platform::exists(making))
                 return stopped() ? false : failed("KairoFrame could not render the film", got);
-            if (to == n && !poster.empty()) {
+            if (x.kind == kStops && x.to == n && !poster.empty()) {
                 char at[32];
-                std::snprintf(at, sizeof at, "%.2f", std::max(0.0, t1 - t0 - 0.5));
+                std::snprintf(at, sizeof at, "%.2f", std::max(0.0, x.t1 - x.t0 - 0.5));
                 std::string e;
                 if (platform::run({kf, "frame", dir, "--at", at, "-o", work + sep + "last.png", "--json"}, got, 5 * 60 * 1000, e, stop)) e.clear();
                 else lib.log("journey", work, "the film's picture could not be made: " + e);
@@ -939,10 +1013,10 @@ bool make_film(Library& lib, const Value& j, const JourneyFilm& film, const Tool
             fs::rename(path_of(making), path_of(done), ec);
             if (ec) { error = "cannot write " + done; return false; }
             rm(dir);
-            p.fresh += t1 - t0;
+            p.fresh += x.t1 - x.t0;
         }
         p.part++;
-        p.made = t1;
+        p.made = x.t1 + opening;
         if (progress) progress(p);
     }
 

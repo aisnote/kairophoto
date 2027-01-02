@@ -46,7 +46,9 @@ kairophoto journey --video tabi.mp4           # 旅の動画：過去 5 年に�
 5 年で最大 16 か所、10 年で 24 か所です（`--max`）。`--all` を付けるとすべての場所を入れた長い動画になります。最後には、旅の足あとに合わせて選んだひとことが入ります（`--ending-style poetic|plain|playful|family|newyear`、自分の言葉は `--ending 文字`、`none` で数字だけ、`--ending-template star|letter|credits|numbers|newyear`、自作のものも可。`--endings` で候補を表示）。ウェブページでは、動画全体を作り直さずに結びだけを変えられます。Claude Code に書いてもらうこともできます（付属の `journey-ending` スキルと `kairophoto films` コマンド）。1 か所には 10 枚以上の写真が必要で（`--min`、`--all` では 1 枚から）、近くに大きな都市があればその
 名前を使います（町名ではなく「東京」）。音楽は、付属の 4 曲（CC0、パブリックドメイン：`--music list`）、自分のファイル
 （`--music ファイル`、ウェブページではスマホから選択）、または音楽なし。移動と写真には小さな効果音が付きます（`--no-sounds` で
-オフ。CC0、Kenney 作）。動画は [KairoFrame](https://github.com/aisnote/kairoframe) が作ります（別にインストールが必要）。地図は
+オフ。CC0、Kenney 作）。動画は、回る地球が地図へ降りていくオープニングで始まり（`--opening globe|twist|none`。`twist` は「世界一周」のはずが
+実は一つの国だった、というもので、本当にそうなるときだけ使えます）、最後に地図が地球へ戻る締めくくりも付けられます（`--closing globe`）。どちらも決まった規則で
+作られ、AI アシスタントは不要です。ウェブページでそこだけ変えられます。もっと工夫したいときは Claude Code が書きます（同梱の `journey-opening` skill）。動画は [KairoFrame](https://github.com/aisnote/kairoframe) が作ります（別にインストールが必要）。地図は
 `models/world.json` です（Natural Earth、パブリックドメイン。`tools/make_world.py` で作成）。
 
 どのコマンドにも `--json`（標準出力に JSON をひとつ）と `--data <フォルダー>`（カタログの場所。標準は Windows では

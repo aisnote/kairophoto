@@ -1,0 +1,38 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "圣约翰斯 · 纽芬兰与拉布拉多省 · 加拿大",
+   "place_en": "St. John's, Newfoundland and Labrador, Canada",
+   "country": "CA",
+   "lat": 47.56,
+   "lon": -52.71,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "科纳布鲁克 · 纽芬兰与拉布拉多省 · 加拿大",
+   "place_en": "Corner Brook, Newfoundland and Labrador, Canada",
+   "country": "CA",
+   "lat": 48.95,
+   "lon": -57.95,
+   "start": "2026-12-04",
+   "end": "2026-12-04",
+   "pictures": 21,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 2,
+ "pictures": 900,
+ "located": 800,
+ "cities": 2,
+ "countries": 1
+}

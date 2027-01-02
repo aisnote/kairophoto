@@ -1,0 +1,82 @@
+{
+ "from": "2018-01-01",
+ "to": "2026-12-31",
+ "years_text": "2018.01–2026.12",
+ "stops": [
+  {
+   "place": "东京 · 东京都 · 日本",
+   "place_en": "Tokyo, Tokyo, Japan",
+   "country": "JP",
+   "lat": 35.69,
+   "lon": 139.69,
+   "start": "2018-01-03",
+   "end": "2018-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "悉尼 · 新南威尔士州 · 澳大利亚",
+   "place_en": "Sydney, New South Wales, Australia",
+   "country": "AU",
+   "lat": -33.87,
+   "lon": 151.21,
+   "start": "2019-10-04",
+   "end": "2019-10-04",
+   "pictures": 21,
+   "picks": []
+  },
+  {
+   "place": "奥克兰 · 奥克兰大区 · 新西兰",
+   "place_en": "Auckland, Auckland, New Zealand",
+   "country": "NZ",
+   "lat": -36.85,
+   "lon": 174.76,
+   "start": "2021-07-05",
+   "end": "2021-07-05",
+   "pictures": 22,
+   "picks": []
+  },
+  {
+   "place": "苏瓦 · 中央大区 · 斐济",
+   "place_en": "Suva, Central, Fiji",
+   "country": "FJ",
+   "lat": -18.14,
+   "lon": 178.44,
+   "start": "2023-05-06",
+   "end": "2023-05-06",
+   "pictures": 23,
+   "picks": []
+  },
+  {
+   "place": "檀香山 · 夏威夷州 · 美国",
+   "place_en": "Honolulu, Hawaii, United States",
+   "country": "US",
+   "lat": 21.31,
+   "lon": -157.86,
+   "start": "2025-02-07",
+   "end": "2025-02-07",
+   "pictures": 24,
+   "picks": []
+  },
+  {
+   "place": "旧金山 · 加利福尼亚州 · 美国",
+   "place_en": "San Francisco, California, United States",
+   "country": "US",
+   "lat": 37.77,
+   "lon": -122.42,
+   "start": "2026-12-08",
+   "end": "2026-12-08",
+   "pictures": 25,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 6,
+ "pictures": 900,
+ "located": 800,
+ "cities": 6,
+ "countries": 5
+}

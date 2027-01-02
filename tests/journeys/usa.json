@@ -1,0 +1,82 @@
+{
+ "from": "2018-01-01",
+ "to": "2026-12-31",
+ "years_text": "2018.01–2026.12",
+ "stops": [
+  {
+   "place": "纽约 · 纽约州 · 美国",
+   "place_en": "New York, New York, United States",
+   "country": "US",
+   "lat": 40.71,
+   "lon": -74.01,
+   "start": "2018-01-03",
+   "end": "2018-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "迈阿密 · 佛罗里达州 · 美国",
+   "place_en": "Miami, Florida, United States",
+   "country": "US",
+   "lat": 25.76,
+   "lon": -80.19,
+   "start": "2019-10-04",
+   "end": "2019-10-04",
+   "pictures": 21,
+   "picks": []
+  },
+  {
+   "place": "圣地亚哥 · 加利福尼亚州 · 美国",
+   "place_en": "San Diego, California, United States",
+   "country": "US",
+   "lat": 32.72,
+   "lon": -117.16,
+   "start": "2021-07-05",
+   "end": "2021-07-05",
+   "pictures": 22,
+   "picks": []
+  },
+  {
+   "place": "西雅图 · 华盛顿州 · 美国",
+   "place_en": "Seattle, Washington, United States",
+   "country": "US",
+   "lat": 47.61,
+   "lon": -122.33,
+   "start": "2023-05-06",
+   "end": "2023-05-06",
+   "pictures": 23,
+   "picks": []
+  },
+  {
+   "place": "檀香山 · 夏威夷州 · 美国",
+   "place_en": "Honolulu, Hawaii, United States",
+   "country": "US",
+   "lat": 21.31,
+   "lon": -157.86,
+   "start": "2025-02-07",
+   "end": "2025-02-07",
+   "pictures": 24,
+   "picks": []
+  },
+  {
+   "place": "旧金山 · 加利福尼亚州 · 美国",
+   "place_en": "San Francisco, California, United States",
+   "country": "US",
+   "lat": 37.77,
+   "lon": -122.42,
+   "start": "2026-12-08",
+   "end": "2026-12-08",
+   "pictures": 25,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 6,
+ "pictures": 900,
+ "located": 800,
+ "cities": 6,
+ "countries": 1
+}

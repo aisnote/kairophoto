@@ -50,7 +50,7 @@ const text = {}; for (const s of [...texts].sort()) text[s] = full(s).replace(/â
 let chars = ""; const one = new Map();
 for (const a of new Set([...st.keys(), ...va.keys()])) if ([...a].length === 1) { const b = full(a); if (b !== a && [...b].length === 1) { chars += a + b; one.set(a, b); } }
 const byChar = s => [...s].map(c => one.get(c) || c).join(""), lines = [];
-for (const f of ["src/core/wishes.cpp", "src/core/everyday.cpp", "src/core/endings.cpp"]) for (const m of bare(read(f)).matchAll(/"((?:[^"\\]|\\.)*)"/g)) if (HAN.test(m[1]) && m[1].length > 6) lines.push(m[1]);
+for (const f of ["src/core/wishes.cpp", "src/core/everyday.cpp", "src/core/endings.cpp", "src/core/bookends.cpp"]) for (const m of bare(read(f)).matchAll(/"((?:[^"\\]|\\.)*)"/g)) if (HAN.test(m[1]) && m[1].length > 6) lines.push(m[1]);
 const phrases = new Map(Object.entries(OWN).filter(([a, b]) => byChar(a) !== b && lines.some(l => l.includes(a))));
 for (const l of lines) { const cut = []; round(st, l, cut); for (const [a] of cut) if ([...a].length > 1 && full(a) !== byChar(a)) phrases.set(a, full(a)); }
 const longest = () => Math.max(2, ...[...phrases.keys()].map(k => k.length));

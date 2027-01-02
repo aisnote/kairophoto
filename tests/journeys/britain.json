@@ -1,0 +1,38 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "伦敦 · 英格兰 · 英国",
+   "place_en": "London, England, United Kingdom",
+   "country": "GB",
+   "lat": 51.51,
+   "lon": -0.13,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "爱丁堡 · 苏格兰 · 英国",
+   "place_en": "Edinburgh, Scotland, United Kingdom",
+   "country": "GB",
+   "lat": 55.95,
+   "lon": -3.19,
+   "start": "2026-12-04",
+   "end": "2026-12-04",
+   "pictures": 21,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 2,
+ "pictures": 900,
+ "located": 800,
+ "cities": 2,
+ "countries": 1
+}

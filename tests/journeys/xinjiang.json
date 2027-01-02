@@ -1,0 +1,38 @@
+{
+ "from": "2026-06-01",
+ "to": "2026-09-30",
+ "years_text": "2026.06–2026.09",
+ "stops": [
+  {
+   "place": "乌鲁木齐 · 新疆维吾尔自治区 · 中国",
+   "place_en": "Urumqi, Xinjiang, China",
+   "country": "CN",
+   "lat": 43.83,
+   "lon": 87.62,
+   "start": "2026-06-03",
+   "end": "2026-06-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "喀什 · 新疆维吾尔自治区 · 中国",
+   "place_en": "Kashgar, Xinjiang, China",
+   "country": "CN",
+   "lat": 39.47,
+   "lon": 75.99,
+   "start": "2026-09-04",
+   "end": "2026-09-04",
+   "pictures": 21,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 2,
+ "pictures": 900,
+ "located": 800,
+ "cities": 2,
+ "countries": 1
+}

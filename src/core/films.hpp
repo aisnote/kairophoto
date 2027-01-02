@@ -35,6 +35,8 @@ public:
     // stop: what is done is kept; go_on: a stopped or failed one from where it was; remake: with today's photos, the film
     // there stays until the new one is ready; rename {title}; delete: for good. Throws std::runtime_error.
     json::Value endings(const std::string& id, const std::string& style);        // {facts, lines[]}
+    // how it can open and close: {styles[{style, opening, closing}] (what each says: bookends.cpp), closing (without an opening), now {opening, closing}}
+    json::Value bookends(const std::string& id);
     std::string ending_file(const std::string& id, const std::string& name);      // the preview's index.html, data.js, world.js; "": none
     json::Value act(const std::string& id, const std::string& action, const json::Value& body);
 

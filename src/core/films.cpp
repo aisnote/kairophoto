@@ -43,6 +43,14 @@ JourneyFilm film_options(const Value& b) {
     f.photos = b["photos"].boolean(true);
     f.sounds = b["sounds"].boolean(true);
     f.photo_seconds = std::clamp(b["photo_seconds"].num(3), 1.0, 15.0);
+    // how it opens and closes: "" (a film from before there were any): not at all
+    f.opening = b["opening"].str(); f.closing = b["closing"].str();
+    if (!f.opening.empty() && f.opening != "none" && f.opening != "own" && std::find(std::begin(kOpenings), std::end(kOpenings), f.opening) == std::end(kOpenings)) throw std::runtime_error("opening: globe, twist or none");
+    if (!f.closing.empty() && f.closing != "none" && f.closing != "own" && f.closing != "globe") throw std::runtime_error("closing: globe or none");
+    if (f.opening == "none") f.opening.clear();
+    if (f.closing == "none") f.closing.clear();
+    if (f.opening == "own") { f.opening_own = own_bookend(b["opening_own"], false); if (f.opening_own.is_null()) throw std::runtime_error("opening_own is missing"); }
+    if (f.closing == "own") { f.closing_own = own_bookend(b["closing_own"], true); if (f.closing_own.is_null()) throw std::runtime_error("closing_own is missing"); }
     return f;
 }
 // the ending: {text, style, template, off}; a text of one's own, else one that suits the way (the film's number chooses
@@ -181,7 +189,7 @@ Value FilmStore::add(const Value& options) {
         id = name;
     }
     Value o = Value::object();
-    for (const char* k : {"months", "from", "to", "all", "min", "max", "show_home", "with_people", "lang", "size", "photos", "photo_seconds", "music", "sounds"}) if (options.has(k)) o.set(k, options[k]);
+    for (const char* k : {"months", "from", "to", "all", "min", "max", "show_home", "with_people", "lang", "size", "photos", "photo_seconds", "music", "sounds", "opening", "closing", "opening_own", "closing_own"}) if (options.has(k)) o.set(k, options[k]);
     if (options.has("ending")) o.set("ending", clean_ending(lib_, options["ending"]));
     films_[id] = Value::object({{"id", id}, {"options", o}, {"state", "queued"}, {"created_ms", now}, {"queued_ms", now}});
     save(id);
@@ -209,6 +217,27 @@ Value FilmStore::endings(const std::string& id, const std::string& style) {
     Value lines = Value::array();
     for (auto& x : journey_endings(facts, lang_or_zh(options["lang"].str()), style)) lines.push(x);
     return Value::object({{"facts", facts}, {"lines", lines}});
+}
+
+Value FilmStore::bookends(const std::string& id) {
+    Value options, ending;
+    { std::lock_guard<std::mutex> l(mu_); if (films_.count(id)) { options = films_[id]["options"]; ending = films_[id]["ending"]; } }
+    const Value j = journey_of(id);
+    if (j.is_null()) throw std::runtime_error("the stops of this film were not kept: make it again first");
+    const std::string lang = lang_or_zh(options["lang"].str());
+    const bool ny = ending["template"].str() == "newyear" && !ending["text"].str().empty();
+    Value list = Value::array();
+    const Value oo = options["opening_own"], co = options["closing_own"];
+    auto both = [&](const std::string& s) {
+        Value v = Value::object({{"style", s}, {"opening", journey_opening(j, lang, s, oo)}, {"closing", journey_closing(j, lang, s, ny, true, oo)}});
+        if (!co.is_null()) v.set("closing_own", journey_closing(j, lang, s, ny, true, oo, co));
+        return v;
+    };
+    for (auto& s : journey_openings(j, lang)) list.push(both(s));
+    if (!oo.is_null()) list.push(both("own"));
+    Value none = both("");
+    auto now = [&](const char* k) { const std::string s = options[k].str(); return s.empty() ? std::string("none") : s; };
+    return Value::object({{"styles", list}, {"closing", none["closing"]}, {"closing_own", none["closing_own"]}, {"now", Value::object({{"opening", now("opening")}, {"closing", now("closing")}})}});
 }
 
 std::string FilmStore::ending_file(const std::string& id, const std::string& name) {
@@ -243,7 +272,22 @@ Value FilmStore::act(const std::string& id, const std::string& action, const Val
         clear_folder(at(id));
         Value o = f["options"];
         o.set("ending", e);
-        f.set("options", o); f.set("job", "ending");
+        f.set("options", o); f.set("job", "ending"); f.set("new_ending", true);
+        f.set("state", "queued"); f.set("error", ""); f.set("queued_ms", platform::now_ms());
+        cv_.notify_all();
+    } else if (action == "bookends") {                 // {opening, closing}: another opening or closing, all else as it is
+        if (busy) throw std::runtime_error("the film is being made");
+        if (!platform::exists(at(id, ".mp4")) || !platform::exists(at(id, ".journey"))) throw std::runtime_error("the stops of this film were not kept: make it again first");
+        Value o = f["options"];
+        for (const char* k : {"opening", "closing"}) if (body.has(k)) o.set(k, body[k].str());
+        if (body.has("opening_own")) o.set("opening_own", own_bookend(body["opening_own"], false));
+        if (body.has("closing_own")) o.set("closing_own", own_bookend(body["closing_own"], true));
+        const JourneyFilm film = film_options(o);      // throws on a wrong one
+        const auto can = journey_openings(journey_of(id), film.lang);
+        if (!film.opening.empty() && film.opening != "own" && std::find(can.begin(), can.end(), film.opening) == can.end())
+            throw std::runtime_error(say(film.lang, "这部影片走过不止一个国家，这个开场不适合它。", "This opening does not suit the film: its stops are not all in one country.", "このオープニングは、一つの国だけを巡った動画向けです。"));
+        clear_folder(at(id));
+        f.set("options", o); f.set("job", "bookends");
         f.set("state", "queued"); f.set("error", ""); f.set("queued_ms", platform::now_ms());
         cv_.notify_all();
     } else if (action == "go_on" || action == "remake") {
@@ -258,7 +302,7 @@ Value FilmStore::act(const std::string& id, const std::string& action, const Val
         films_.erase(id);
         return Value::object({{"ok", true}, {"id", id}, {"deleted", true}});
     } else {
-        throw std::runtime_error("action: ending, stop, go_on, remake, rename or delete");
+        throw std::runtime_error("action: ending, bookends, stop, go_on, remake, rename or delete");
     }
     save(id);
     return shown(id);
@@ -295,8 +339,23 @@ void FilmStore::make(const std::string& id) {
     bool done = false;
     double seconds = 0;
     Value j, options;
-    bool end_only = false;
-    { std::lock_guard<std::mutex> l(mu_); options = films_[id]["options"]; end_only = films_[id]["job"].str() == "ending" && platform::exists(at(id, ".mp4")); }
+    bool end_only = false;                             // the film stays, but for how it opens, ends or closes
+    FilmBefore before;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        const Value& f = films_[id];
+        options = f["options"];
+        const std::string job = f["job"].str();
+        end_only = (job == "ending" || job == "bookends") && platform::exists(at(id, ".mp4"));
+        const Value was = f["bookends"];               // what the film has: {opening, opening_s, closing, closing_s}
+        auto want = [&](const char* k) { const std::string s = options[k].str(); return s == "none" ? std::string() : s; };
+        before.file = at(id, ".mp4");
+        before.opening = was["opening_s"].num(); before.closing = was["closing_s"].num();
+        before.new_ending = f["new_ending"].boolean();
+        auto words = [&](const char* k) { return want(k) == "own" ? options[std::string(k) + "_own"].dump() : std::string(); };
+        before.new_opening = want("opening") != was["opening"].str() || words("opening") != was["opening_words"].str();
+        before.new_closing = before.new_opening || before.new_ending || want("closing") != was["closing"].str() || words("closing") != was["closing_words"].str();      // it looks back to both
+    }
     auto set = [&](std::initializer_list<std::pair<const char*, Value>> what) { std::lock_guard<std::mutex> l(mu_); for (auto& [k, v] : what) films_[id].set(k, v); };
     try {
         const std::string work = at(id);
@@ -339,7 +398,7 @@ void FilmStore::make(const std::string& id) {
                     Value& f = films_[id];
                     const Value was = f["ending"];
                     options.set("ending", was.is_null() ? Value::object({{"off", true}}) : was);
-                    f.set("options", options); f.set("job", ""); f.set("state", "done"); f.set("stage", "");
+                    f.set("options", options); f.set("job", ""); f.set("new_ending", false); f.set("state", "done"); f.set("stage", "");
                     save(id);
                     std::error_code ec;
                     fs::remove_all(path_of(work), ec);
@@ -357,11 +416,13 @@ void FilmStore::make(const std::string& id) {
             err.clear();
             done = make_film(lib_, j, film, tools_, work, at(id, ".new.mp4"), at(id, ".new.png"), [&](const FilmProgress& p) {
                 set({{"stage", p.sound ? "sound" : "rendering"}, {"part", p.part}, {"parts", p.parts}, {"made_s", p.made}, {"new_s", p.fresh}, {"seconds", p.seconds}});
-            }, &stop_, seconds, err, end_only ? at(id, ".mp4") : "");
+            }, &stop_, seconds, err, end_only ? &before : nullptr);
             if (done) {
                 text = j.dump();
                 platform::write_file_atomic(at(id, ".journey"), text.data(), text.size(), err);
                 err.clear();
+                set({{"new_ending", false}, {"bookends", Value::object({{"opening", film.opening}, {"opening_s", film.opening.empty() ? 0.0 : kOpeningSeconds}, {"closing", film.closing}, {"closing_s", film.closing.empty() ? 0.0 : kClosingSeconds},
+                                                              {"opening_words", film.opening == "own" ? options["opening_own"].dump() : ""}, {"closing_words", film.closing == "own" ? options["closing_own"].dump() : ""}})}});
                 set({{"ending", film.ending.empty() ? Value() : Value::object({{"text", film.ending}, {"template", film.ending_template}, {"style", options["ending"]["style"]}})}});
                 for (const char* e : {".png", ".jpg"}) if (platform::exists(at(id, std::string(".new") + e))) replace_file(at(id, std::string(".new") + e), at(id, e));
                 if (!replace_file(at(id, ".new.mp4"), at(id, ".mp4"))) { done = false; err = "the new film could not take the old one's place: it is in use"; }

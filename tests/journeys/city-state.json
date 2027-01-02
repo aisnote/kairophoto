@@ -1,0 +1,27 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "新加坡 · 新加坡",
+   "place_en": "Singapore, Singapore",
+   "country": "SG",
+   "lat": 1.35,
+   "lon": 103.82,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 1,
+ "pictures": 900,
+ "located": 800,
+ "cities": 1,
+ "countries": 1
+}

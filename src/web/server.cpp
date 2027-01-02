@@ -23,6 +23,7 @@
 namespace kp {
 extern const char* kCardJs;
 extern const char* kEndingJs;
+extern const char* kBookendsJs;
 using json::Value;
 
 static bool same_secret(const std::string& a, const std::string& b) {
@@ -489,6 +490,11 @@ int serve(Library& lib, const ServeOptions& opt) {
     });
     // another ending: GET /api/films/<id>/endings?style=poetic|plain|playful|family: {facts, lines[]}; the preview: a page at
     // /film-end/<id>/ (see ending_page())
+    // how it can open and close, and what each would say; POST /api/films/<id> {action: "bookends", opening, closing}
+    svr.Get(R"(/api/films/(journey-[0-9x-]+)/bookends)", [&](const httplib::Request& req, httplib::Response& res) {
+        try { send_json(res, films.bookends(req.matches[1].str())); }
+        catch (const std::exception& e) { send_json(res, Value::object({{"ok", false}, {"error", std::string(e.what())}}), 404); }
+    });
     svr.Get(R"(/api/films/(journey-[0-9x-]+)/endings)", [&](const httplib::Request& req, httplib::Response& res) {
         try { send_json(res, films.endings(req.matches[1].str(), req.get_param_value("style"))); }
         catch (const std::exception& e) { send_json(res, Value::object({{"error", e.what()}}), 400); }
@@ -498,6 +504,7 @@ int serve(Library& lib, const ServeOptions& opt) {
         res.set_header("Cache-Control", name == "world.js" ? "private, max-age=3600" : "no-store");
         if (name.size() > 6 && name.compare(name.size() - 6, 6, ".woff2") == 0) { res.set_redirect("/fonts/" + name); return; }
         if (name == "lang.js") { res.set_content(lang_js(), "text/javascript; charset=utf-8"); return; }
+        if (name == "bookends.js") { res.set_content(kBookendsJs, "text/javascript; charset=utf-8"); return; }
         if (name == "ending.js") { res.set_content(kEndingJs, "text/javascript; charset=utf-8"); return; }
         if (name.compare(0, 3, "my-") == 0) {                    // one's own look
             for (auto& e : own_endings(lib)) if (name == "my-" + e.id + ".js") { std::string js, err; if (platform::read_file(e.file, js, err)) { res.set_content(js, "text/javascript; charset=utf-8"); return; } }

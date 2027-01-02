@@ -1,0 +1,38 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "圣多明各 · 国家区 · 多米尼加共和国",
+   "place_en": "Santo Domingo, Nacional, Dominican Republic",
+   "country": "DO",
+   "lat": 18.49,
+   "lon": -69.93,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "蓬塔卡纳 · 拉阿尔塔格拉西亚省 · 多米尼加共和国",
+   "place_en": "Punta Cana, La Altagracia, Dominican Republic",
+   "country": "DO",
+   "lat": 18.58,
+   "lon": -68.4,
+   "start": "2026-12-04",
+   "end": "2026-12-04",
+   "pictures": 21,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 2,
+ "pictures": 900,
+ "located": 800,
+ "cities": 2,
+ "countries": 1
+}

@@ -1,0 +1,60 @@
+{
+ "from": "2018-01-01",
+ "to": "2026-12-31",
+ "years_text": "2018.01–2026.12",
+ "stops": [
+  {
+   "place": "京都 · 京都府 · 日本",
+   "place_en": "Kyoto, Kyoto, Japan",
+   "country": "JP",
+   "lat": 35.01,
+   "lon": 135.77,
+   "start": "2018-01-03",
+   "end": "2018-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "东京 · 东京都 · 日本",
+   "place_en": "Tokyo, Tokyo, Japan",
+   "country": "JP",
+   "lat": 35.69,
+   "lon": 139.69,
+   "start": "2020-12-04",
+   "end": "2020-12-04",
+   "pictures": 21,
+   "picks": []
+  },
+  {
+   "place": "札幌 · 北海道 · 日本",
+   "place_en": "Sapporo, Hokkaido, Japan",
+   "country": "JP",
+   "lat": 43.06,
+   "lon": 141.35,
+   "start": "2023-12-05",
+   "end": "2023-12-05",
+   "pictures": 22,
+   "picks": []
+  },
+  {
+   "place": "京都 · 京都府 · 日本",
+   "place_en": "Kyoto, Kyoto, Japan",
+   "country": "JP",
+   "lat": 35.01,
+   "lon": 135.77,
+   "start": "2026-12-06",
+   "end": "2026-12-06",
+   "pictures": 23,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 4,
+ "pictures": 900,
+ "located": 800,
+ "cities": 3,
+ "countries": 1
+}

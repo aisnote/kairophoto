@@ -38,7 +38,7 @@ for m in face-detection-retail-0004 landmarks-regression-retail-0009 face-reiden
 cp "$MODELS/person/person-detection-0202".{xml,bin} "$D/models/person/"
 mkdir -p "$D/models/music" "$D/models/sounds"
 cp "$MODELS"/music/{music.tsv,road.ogg,aria.ogg,chill.ogg,balance.ogg} "$D/models/music/"
-cp "$MODELS"/sounds/{whoosh.ogg,pop.ogg} "$D/models/sounds/"
+cp "$MODELS"/sounds/{whoosh.ogg,pop.ogg,open-globe.ogg,open-twist.ogg,flip.ogg,close.ogg} "$D/models/sounds/"
 mkdir -p "$D/models/fonts"
 cp "$MODELS"/fonts/*.woff2 "$MODELS"/fonts/OFL-*.txt "$D/models/fonts/"
 cp "$MODELS/places.tsv" "$MODELS/cities.tsv" "$MODELS/world.json" "$D/models/"
@@ -120,7 +120,8 @@ models/fonts (the posters' and the film's fonts), all under the SIL Open Font Li
   Archivo, Anton, JetBrains Mono, Caveat; for Traditional Chinese Noto Serif TC, Noto Sans TC, LXGW WenKai TC, Cactus
   Classical Serif, Iansui; for Japanese Noto Serif JP, Noto Sans JP, Klee One, Yuji Boku, Yuji Syuku, Zen Antique, Yomogi. Cut to the characters needed, converted to WOFF2 and renamed by tools/make_fonts.py.
 The page's Traditional Chinese is made with OpenCC's tables (Apache-2.0, https://github.com/BYVoid/OpenCC).
-models/sounds: whoosh.ogg and pop.ogg from Kenney's Interface Sounds (https://kenney.nl/assets/interface-sounds), CC0 1.0.
+models/sounds: whoosh.ogg and pop.ogg from Kenney's Interface Sounds (https://kenney.nl/assets/interface-sounds), CC0 1.0. The others are made by
+tools/make_sounds.py, CC0 1.0.
 models/world.json (the map of the journey film): from Natural Earth 1:50m land, lakes and borders (public domain,
   https://www.naturalearthdata.com/), made by tools/make_world.py.
 models/places.tsv and models/cities.tsv: from GeoNames (https://www.geonames.org/, CC BY 4.0), Chinese names converted to simplified
@@ -136,7 +137,7 @@ EOF
 cp "$ROOT/tools/linux/README.txt" "$D/README.txt"
 cp "$ROOT/tools/CLAUDE.md" "$D/CLAUDE.md"          # Claude Code: "@AGENTS.md"
 cp "$ROOT/AGENTS.md" "$D/AGENTS.md"
-mkdir -p "$D/.claude/skills" && cp -r "$ROOT/.claude/skills/journey-ending" "$D/.claude/skills/"      # Claude Code, started in the folder, finds it there
+mkdir -p "$D/.claude/skills" && cp -r "$ROOT"/.claude/skills/journey-{ending,opening} "$D/.claude/skills/"      # Claude Code, started in the folder, finds it there
 cp "$D/LICENSE.txt" "$A/LICENSE.txt"
 
 cd "$ROOT/dist"

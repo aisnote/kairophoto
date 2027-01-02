@@ -48,6 +48,9 @@ Stops are chosen trip by trip: every year's largest trip first, up to 8 stops a 
 for 10 (`--max`), or every stop with `--all`, for a long film; the film ends with a line chosen by what the way adds up to (`--ending-style poetic|plain|playful|family|newyear`, your own with `--ending TEXT`, `none` for the numbers only, `--ending-template star|letter|credits|numbers|newyear`, or one of your own; `--endings` lists them), and the page can change the ending alone, without making the whole film again, or Claude Code writes it for you (the `journey-ending` skill in the package, with `kairophoto films`); a stop needs 10 pictures (`--min`; one with `--all`) and is named after a big city near it when there is one ("Tokyo",
 not the district). Music: one of the 4 that come with it (CC0, public domain: `--music list`), your own file (`--music FILE`;
 on the page, from the phone) or none; a soft whoosh and pop for the flights and photos (`--no-sounds`; CC0, from Kenney).
+The film opens with a turning globe that comes down onto its map (`--opening globe|twist|none`; `twist`: around the world, which turns out to
+be one country, only where it is so), and can close with the map folding back into the globe (`--closing globe`). Both are made by
+fixed rules, no AI assistant needed, and can be changed alone on the page; for a more creative pair, Claude Code writes them (the `journey-opening` skill in the package).
 [KairoFrame](https://github.com/aisnote/kairoframe) renders it (installed separately); the map is
 `models/world.json` (Natural Earth, public domain, made by `tools/make_world.py`).
 

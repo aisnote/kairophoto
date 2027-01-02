@@ -1,0 +1,38 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "雷克雅未克 · 首都区 · 冰岛",
+   "place_en": "Reykjavik, Capital Region, Iceland",
+   "country": "IS",
+   "lat": 64.15,
+   "lon": -21.94,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "特罗姆瑟 · 特罗姆斯 · 挪威",
+   "place_en": "Tromso, Troms, Norway",
+   "country": "NO",
+   "lat": 69.65,
+   "lon": 18.96,
+   "start": "2026-12-04",
+   "end": "2026-12-04",
+   "pictures": 21,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 2,
+ "pictures": 900,
+ "located": 800,
+ "cities": 2,
+ "countries": 2
+}

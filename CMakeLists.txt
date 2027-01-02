@@ -57,6 +57,10 @@ add_custom_command(
   OUTPUT "${GEN}/ending_js.cpp"
   COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/ending.js -DOUT=${GEN}/ending_js.cpp -DVAR=kEndingJs -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
   DEPENDS src/web/ending.js cmake/embed.cmake)
+add_custom_command(
+  OUTPUT "${GEN}/bookends_js.cpp"
+  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/web/bookends.js -DOUT=${GEN}/bookends_js.cpp -DVAR=kBookendsJs -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS src/web/bookends.js cmake/embed.cmake)
 foreach(L lang lang_ja lang_tw)
   string(REPLACE "lang_ja" "LangJa" V "${L}")
   string(REPLACE "lang_tw" "LangTw" V "${V}")
@@ -161,7 +165,7 @@ elseif(KP_RPATH)
   set(CMAKE_BUILD_RPATH ${KP_RPATH})
 endif()
 
-add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/films.cpp src/core/endings.cpp "${GEN}/ending_js.cpp" src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp src/core/lines_ja.cpp src/core/lang.cpp "${GEN}/lang_js.cpp" "${GEN}/lang_ja_js.cpp" "${GEN}/lang_tw_js.cpp" "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
+add_executable(kairophoto src/cli/main.cpp src/web/server.cpp src/core/journey.cpp src/core/films.cpp src/core/endings.cpp src/core/bookends.cpp "${GEN}/ending_js.cpp" "${GEN}/bookends_js.cpp" src/core/poster.cpp src/core/wishes.cpp src/core/everyday.cpp src/core/lines_ja.cpp src/core/lang.cpp "${GEN}/lang_js.cpp" "${GEN}/lang_ja_js.cpp" "${GEN}/lang_tw_js.cpp" "${GEN}/card_js.cpp" "${GEN}/card_html.cpp" "${GEN}/web_assets.cpp" "${GEN}/journey_html.cpp" "${GEN}/poster_newyear_html.cpp" "${GEN}/poster_frames_html.cpp" ${KP_RC})
 target_link_libraries(kairophoto PRIVATE kpcore)
 target_compile_options(kairophoto PRIVATE -Wall -Wextra -Wno-unused-parameter)
 if(WIN32)

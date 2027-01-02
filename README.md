@@ -40,6 +40,7 @@ kairophoto journey --video 旅程.mp4            # 旅程视频：过去 5 年�
 旅程视频（`journey`，网页上在“旅程视频”里，那里也能重新生成、改名、删除做过的视频）：按时间一站站飞过去过的地方，显示年份、地名、日期和几张照片，最后是整条路线和统计；
 竖屏 9:16（也可以方形、横屏），可以直接发社交媒体。常住地（每年拍照天数最多的地方，周围 40 公里内）默认不出现在视频里，
 `--show-home` 才放进去；照片只用风景、场所类的（文档、卡片、屏幕、物品都不用），默认只用既没检测到人脸、也没检测到人（背影、远处的人也算，用 `models/person` 的人物检测模型）的照片，`--with-people` 才用有人的；某一站每张照片都有人时，裁出其中没有人的部分来用；按一次次旅行来选：每年最大的那次旅行先进，一次旅行最多 8 站，5 年最多 16 站、10 年 24 站（`--max`）；`--all` 把所有站点都放进去，做成长视频；结尾有一句按足迹挑选的话（`--ending-style poetic|plain|playful|family|newyear`，`--ending 自己的话`，`none` 不要，`--ending-template star|letter|credits|numbers|newyear`，也可以自己做模板；`--endings` 列出可选的句子），网页上可以单独改结尾，不用重做整个视频；也可以让 Claude Code 来写（包里带 `journey-ending` skill，命令是 `kairophoto films`）；每站至少 10 张照片（`--min`，`--all` 时 1 张就算），附近有大城市时用城市名（“东京”而不是街区名）。背景音乐可选内置的 4 首（CC0，公有领域：`kairophoto journey --music list`）、自己的音乐文件（`--music 文件`，网页上可以从手机选）或不要；
+视频默认以一个转动的地球开场，再落到地图上（`--opening globe|twist|none`；`twist`：说是环游世界，其实都在一个国家，只在真是这样时可用），还可以在结尾后让地图合拢回地球（`--closing globe`）；这些按固定规则生成，不需要 AI 助手，网页上可以单独更换；想要更有创意的，可以让 Claude Code 来写（包里的 `journey-opening` skill）。
 飞往下一站和照片出现时有轻微音效（`--no-sounds` 关掉，CC0，来自 Kenney）。视频由
 [KairoFrame](https://github.com/aisnote/kairoframe) 生成（需要另外安装），地图是 `models/world.json`（Natural Earth，公有领域，
 `tools/make_world.py` 生成）。

@@ -10,6 +10,7 @@
 <script src="assets/world.js"></script>
 <script src="assets/lang.js"></script>
 <script src="assets/ending.js"></script>
+<script src="assets/bookends.js"></script>
 <script>window.KP_ENDING_ERRORS = []; window.addEventListener("error", e => KP_ENDING_ERRORS.push((e.filename || "").split("/").pop().replace(/^my-/, "") + " line " + e.lineno + ": " + e.message));</script>
 {{ENDINGS}}
 <style>
@@ -41,12 +42,12 @@
   .e-it { font-family: "Bodoni Moda", "Noto Serif SC", serif; font-style: italic; }
   .e-pen { font-family: "Caveat", "Long Cang", cursive; }
   .e-num { font-family: "Anton", "Noto Sans SC", sans-serif; }
-  #last { left: 0; top: 0; overflow: hidden; }
+  #last, #book { left: 0; top: 0; overflow: hidden; }
   #end .brand { color: rgba(255,255,255,.5); margin-top: 1.4em; letter-spacing: .5px; }
 </style>
 </head>
 <body>
-<div id="root" data-composition-id="main" data-start="0" data-width="{{W}}" data-height="{{H}}" data-duration="{{D}}" data-no-timeline>
+<div id="root" data-composition-id="main" data-start="0" data-width="{{W}}" data-height="{{H}}" data-duration="{{D}}" data-no-timeline{{FX}}>
   <svg id="map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
   <div id="glow"></div>
   <svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -58,6 +59,7 @@
   <div id="label" class="txt"><div class="name"></div><div class="sub"></div><div class="meta"></div></div>
   <div id="title" class="txt"><div class="big"></div><div class="small"></div></div>
   <div id="end" class="txt"><div class="big"></div><div class="small"></div><div class="brand"></div></div>
+  <div id="book"></div>
   <div id="last"></div>
   {{AUDIO}}
 </div>
@@ -131,11 +133,23 @@
   $("end").querySelector(".small").textContent = T(`${num(J.pictures)} 张照片 · ${years[0]}–${years[1]}`, `${num(J.pictures)} photos · ${years[0]}–${years[1]}`);
   $("end").querySelector(".brand").textContent = J.brand ? T("用 KairoPhoto 制作", "Made with KairoPhoto") : "";
   // the ending with a line (ending.js), in place of the numbers alone
-  $("last").style.width = W + "px"; $("last").style.height = H + "px";
+  for (const id of ["last", "book"]) { $(id).style.width = W + "px"; $(id).style.height = H + "px"; }
   const layout = { W, H, u, tall, wide };
   const FACES = ['400 40px "Noto Serif SC"', '600 40px "Noto Serif SC"', 'italic 600 40px "Bodoni Moda"', '400 40px "Caveat"', '400 40px "Long Cang"', '400 40px "Anton"', '400 40px "Noto Sans SC"'];
   let last = null;
   const buildEnding = () => { $("last").style.display = "block"; last = J.ending && J.ending.text ? KP_ENDINGS.make($("last"), J, layout) : null; $("last").style.display = "none"; };
+  // how the film opens and closes (bookends.js): before 0 and after J.duration, over the film's own first and last picture
+  const T1 = J.t1 === undefined ? J.duration : J.t1, BOOK = { opening: null, closing: null };
+  const BOOK_FACES = ['700 40px "Noto Sans SC"', '900 40px "Noto Sans SC"', '900 40px "Noto Serif SC"', 'italic 900 40px "Bodoni Moda"', '400 40px "Anton"', '900 40px "Bodoni Moda"'];
+  async function buildBook(which) {
+    if (!J[which]) { BOOK[which] = null; return; }
+    for (const f of BOOK_FACES) await document.fonts.load(f, JSON.stringify(J[which]) + "0123456789–,").catch(() => {});
+    const old = document.getElementById("book-" + which); if (old) old.remove();
+    const box = document.createElement("div"); box.id = "book-" + which; box.style.cssText = `position:absolute;left:0;top:0;width:${W}px;height:${H}px;overflow:hidden`; $("book").appendChild(box);
+    const g = { W, H, u, tall, wide, lang: J.lang, font: getComputedStyle(root).fontFamily, M, WORLD };
+    BOOK[which] = KP_BOOKENDS[which](box, J[which], g, S.map(s => [s.x, s.y]), viewAt(which === "opening" ? 0 : J.duration));
+    box.style.display = "none"; BOOK[which].box = box;
+  }
   $("barl").textContent = years[0];
   $("barr").textContent = years[1];
 
@@ -242,15 +256,34 @@
       // the line is measured: its typefaces first
       if (J.ending && document.fonts) for (const f of FACES) await document.fonts.load(f, J.ending.text + "0123456789,").catch(() => {});
       buildEnding();
+      if (T0 < 0) await buildBook("opening");
+      if (T1 > J.duration + .001) await buildBook("closing");
     });
 
   // ---------------------------------------------------------------- one frame
-  function draw(t) {
+  function viewAt(t) {
     let [cx, cy, w] = inside(camera(t));
-    const turn = last ? easeIO(ramp(t, J.out_fly, J.out_arrive - J.out_fly)) : 0;
-    if (last) w *= Math.pow(last.place.zoom, turn);
-    const h = w * H / W, k = W / w;
-    if (last) { cx += (.5 - last.place.x) * w * turn; cy += (.5 - last.place.y) * h * turn; }     // the route leaves room for the line
+    if (last) {
+      const turn = easeIO(ramp(t, J.out_fly, J.out_arrive - J.out_fly));
+      w *= Math.pow(last.place.zoom, turn);
+      cx += (.5 - last.place.x) * w * turn; cy += (.5 - last.place.y) * (w * H / W) * turn;     // the route leaves room for the line
+    }
+    return [cx, cy, w];
+  }
+  function draw(t) {
+    const book = t < 0 ? BOOK.opening : t > J.duration ? BOOK.closing : null, b = book ? book.draw(t < 0 ? t + J.opening.seconds : t - J.duration) : null;
+    for (const k in BOOK) if (BOOK[k]) BOOK[k].box.style.display = BOOK[k] === book ? "block" : "none";
+    const at = clamp(t, 0, J.duration), seen = !b || b.film > 0;
+    for (const id of ["map", "glow", "ov"]) $(id).style.visibility = seen ? "visible" : "hidden";
+    $("glow").style.opacity = b ? b.film : 1; $("ov").style.opacity = b && b.route !== undefined ? b.route : 1;
+    const over = b && b.last !== undefined ? b.last : 1;
+    for (const id of ["last", "end"]) $(id).style.visibility = over > 0 ? "visible" : "hidden";
+    $("last").style.opacity = over;
+    film(at, seen && b ? b.map : null);
+    if (b && !last) $("end").style.opacity = over * (t > 0 ? 1 : 0);
+  }
+  function film(t, view) {
+    const [cx, cy, w] = view || viewAt(t), h = w * H / W, k = W / w;
     $("map").setAttribute("viewBox", `${cx - w / 2} ${cy - h / 2} ${w} ${h}`);
     $("borders").setAttribute("stroke-width", 1.1 * u / k);
     const P = (x, y) => [(x - cx) * k + W / 2, (y - cy) * k + H / 2];
@@ -368,12 +401,14 @@
     if (isReady) draw(t);
     else e.detail.waitUntil(ready.then(() => draw(t)));
   });
-  draw(T0);
+  if (T0 >= 0) draw(T0);
   // the page's preview of the ending: played from the last flight on, again when another one is chosen
   if (J.preview) {
     let begin = 0, run = 0;
     const play = () => { const me = ++run; begin = performance.now(); const step = now => { if (me !== run) return; const t = Math.min(J.duration, J.out_fly - .2 + (now - begin) / 1000); draw(t); if (t < J.duration) requestAnimationFrame(step); }; requestAnimationFrame(step); };
     window.kpEnding = async (e, at) => { J.ending = e; await ready; for (const f of FACES) await document.fonts.load(f, e.text + "0123456789,").catch(() => {}); buildEnding(); if (at === "still") { run++; draw(J.duration - .05); } else play(); };
+    // the opening or the closing (null: none), played; from and to: seconds of the film
+    window.kpBook = async (which, spec) => { J[which] = spec; await ready; await buildBook(which); const me = ++run, a = which === "opening" ? -(spec ? spec.seconds : 0) : J.duration - 1.2, z = which === "opening" ? .9 : J.duration + (spec ? spec.seconds : 0); begin = performance.now(); const step = now => { if (me !== run) return; const t = Math.min(z, a + (now - begin) / 1000); draw(t); if (t < z) requestAnimationFrame(step); }; requestAnimationFrame(step); };
   }
 })();
 </script>

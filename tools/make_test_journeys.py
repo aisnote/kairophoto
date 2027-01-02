@@ -1,0 +1,28 @@
+# make_test_journeys.py — tests/journeys/*.json: made-up journeys of every shape a film's opening and closing have to stand
+# (`kairophoto journey --stops FILE --project DIR`, tools/bookend_sheets.sh). No one's photos: places and dates only.
+import json, os
+P = {  # name: zh, en, lat, lon, country
+    "tahoe": ("太浩城 · 加利福尼亚州 · 美国", "Tahoe City, California, United States", 39.17, -120.14, "US"), "sj": ("圣荷西 · 加利福尼亚州 · 美国", "San Jose, California, United States", 37.33, -121.89, "US"),
+    "sf": ("旧金山 · 加利福尼亚州 · 美国", "San Francisco, California, United States", 37.77, -122.42, "US"), "sd": ("圣地亚哥 · 加利福尼亚州 · 美国", "San Diego, California, United States", 32.72, -117.16, "US"), "slt": ("南太浩湖 · 加利福尼亚州 · 美国", "South Lake Tahoe, California, United States", 38.94, -119.98, "US"),
+    "ny": ("纽约 · 纽约州 · 美国", "New York, New York, United States", 40.71, -74.01, "US"), "miami": ("迈阿密 · 佛罗里达州 · 美国", "Miami, Florida, United States", 25.76, -80.19, "US"), "hono": ("檀香山 · 夏威夷州 · 美国", "Honolulu, Hawaii, United States", 21.31, -157.86, "US"), "seattle": ("西雅图 · 华盛顿州 · 美国", "Seattle, Washington, United States", 47.61, -122.33, "US"),
+    "cd": ("成都 · 四川省 · 中国", "Chengdu, Sichuan, China", 30.57, 104.07, "CN"), "jzg": ("九寨沟 · 四川省 · 中国", "Jiuzhaigou, Sichuan, China", 33.26, 103.92, "CN"), "ls": ("乐山 · 四川省 · 中国", "Leshan, Sichuan, China", 29.55, 103.77, "CN"), "kd": ("康定 · 四川省 · 中国", "Kangding, Sichuan, China", 30.05, 101.96, "CN"),
+    "ur": ("乌鲁木齐 · 新疆维吾尔自治区 · 中国", "Urumqi, Xinjiang, China", 43.83, 87.62, "CN"), "ks": ("喀什 · 新疆维吾尔自治区 · 中国", "Kashgar, Xinjiang, China", 39.47, 75.99, "CN"),
+    "kyoto": ("京都 · 京都府 · 日本", "Kyoto, Kyoto, Japan", 35.01, 135.77, "JP"), "tokyo": ("东京 · 东京都 · 日本", "Tokyo, Tokyo, Japan", 35.69, 139.69, "JP"), "sapporo": ("札幌 · 北海道 · 日本", "Sapporo, Hokkaido, Japan", 43.06, 141.35, "JP"), "hako": ("函馆 · 北海道 · 日本", "Hakodate, Hokkaido, Japan", 41.77, 140.73, "JP"), "asahi": ("旭川 · 北海道 · 日本", "Asahikawa, Hokkaido, Japan", 43.77, 142.36, "JP"),
+    "paris": ("巴黎 · 法兰西岛 · 法国", "Paris, Ile-de-France, France", 48.86, 2.35, "FR"), "rome": ("罗马 · 拉齐奥 · 意大利", "Rome, Lazio, Italy", 41.9, 12.5, "IT"), "vienna": ("维也纳 · 维也纳 · 奥地利", "Vienna, Vienna, Austria", 48.21, 16.37, "AT"), "berlin": ("柏林 · 柏林 · 德国", "Berlin, Berlin, Germany", 52.52, 13.4, "DE"), "london": ("伦敦 · 英格兰 · 英国", "London, England, United Kingdom", 51.51, -0.13, "GB"), "edin": ("爱丁堡 · 苏格兰 · 英国", "Edinburgh, Scotland, United Kingdom", 55.95, -3.19, "GB"),
+    "sydney": ("悉尼 · 新南威尔士州 · 澳大利亚", "Sydney, New South Wales, Australia", -33.87, 151.21, "AU"), "cape": ("开普敦 · 西开普省 · 南非", "Cape Town, Western Cape, South Africa", -33.92, 18.42, "ZA"), "rio": ("里约热内卢 · 里约热内卢州 · 巴西", "Rio de Janeiro, Rio de Janeiro, Brazil", -22.91, -43.17, "BR"), "bj": ("北京 · 北京市 · 中国", "Beijing, Beijing, China", 39.9, 116.4, "CN"), "reyk": ("雷克雅未克 · 首都区 · 冰岛", "Reykjavik, Capital Region, Iceland", 64.15, -21.94, "IS"), "tromso": ("特罗姆瑟 · 特罗姆斯 · 挪威", "Tromso, Troms, Norway", 69.65, 18.96, "NO"),
+    "auck": ("奥克兰 · 奥克兰大区 · 新西兰", "Auckland, Auckland, New Zealand", -36.85, 174.76, "NZ"), "fiji": ("苏瓦 · 中央大区 · 斐济", "Suva, Central, Fiji", -18.14, 178.44, "FJ"), "sg": ("新加坡 · 新加坡", "Singapore, Singapore", 1.35, 103.82, "SG"), "hk": ("香港 · 香港", "Hong Kong, Hong Kong", 22.3, 114.17, "HK"),
+    "santo": ("圣多明各 · 国家区 · 多米尼加共和国", "Santo Domingo, Nacional, Dominican Republic", 18.49, -69.93, "DO"), "punta": ("蓬塔卡纳 · 拉阿尔塔格拉西亚省 · 多米尼加共和国", "Punta Cana, La Altagracia, Dominican Republic", 18.58, -68.4, "DO"), "stj": ("圣约翰斯 · 纽芬兰与拉布拉多省 · 加拿大", "St. John's, Newfoundland and Labrador, Canada", 47.56, -52.71, "CA"), "corner": ("科纳布鲁克 · 纽芬兰与拉布拉多省 · 加拿大", "Corner Brook, Newfoundland and Labrador, Canada", 48.95, -57.95, "CA"),
+}
+Y1, Y8 = ("2026-01-01", "2027-01-01"), ("2018-01-01", "2026-12-31")
+J = {"california": (Y1, "tahoe sj sf sd slt"), "sichuan": (Y1, "cd jzg ls kd"), "xinjiang": (("2026-06-01", "2026-09-30"), "ur ks"), "hokkaido": (Y1, "sapporo hako asahi sapporo"), "usa": (Y8, "ny miami sd seattle hono sf"), "newfoundland": (Y1, "stj corner"), "dominican": (Y1, "santo punta"),
+     "europe": (Y1, "paris rome vienna berlin london"), "britain": (Y1, "london edin"), "world": (Y8, "bj paris reyk ny rio cape sydney tokyo"), "pacific": (Y8, "tokyo sydney auck fiji hono sf"), "north": (Y1, "reyk tromso"), "one": (Y1, "kyoto"), "city-state": (Y1, "sg"), "two-far": (Y1, "sg hk"), "japan": (Y8, "kyoto tokyo sapporo kyoto"), "many": (Y8, " ".join(["bj cd kyoto tokyo sg sydney paris rome london ny sf sd"] * 4))}
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "journeys")
+for name, ((a, b), keys) in J.items():
+    keys, stops = keys.split(), []
+    y0, y1 = int(a[:4]), int(b[:4]) - (b[5:] == "01-01")
+    for i, k in enumerate(keys):
+        zh, en, la, lo, c = P[k]; f = i / max(1, len(keys) - 1); m = (y0 * 12 + int(a[5:7]) - 1) + f * ((y1 * 12 + (11 if b[5:] in ("01-01", "12-31") else int(b[5:7]) - 1)) - (y0 * 12 + int(a[5:7]) - 1)); d = "%04d-%02d-%02d" % (m // 12, m % 12 + 1, 3 + i % 20)
+        stops.append({"place": zh, "place_en": en, "country": c, "lat": la, "lon": lo, "start": d, "end": d, "pictures": 20 + i, "picks": []})
+    j = {"from": a, "to": b, "years_text": "%s.%s–%s.%s" % (a[:4], a[5:7], b[:4], b[5:7]), "stops": stops, "homes": [], "home_hidden": True, "no_people": True, "persons_checked": True, "found": len(stops), "pictures": 900, "located": 800, "cities": len(set(keys)), "countries": len({P[k][4] for k in keys})}
+    open(os.path.join(out, name + ".json"), "w", encoding="utf-8", newline="\n").write(json.dumps(j, ensure_ascii=False, indent=1) + "\n")
+print(len(J), "journeys")

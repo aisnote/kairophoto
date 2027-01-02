@@ -1,0 +1,60 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "成都 · 四川省 · 中国",
+   "place_en": "Chengdu, Sichuan, China",
+   "country": "CN",
+   "lat": 30.57,
+   "lon": 104.07,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "九寨沟 · 四川省 · 中国",
+   "place_en": "Jiuzhaigou, Sichuan, China",
+   "country": "CN",
+   "lat": 33.26,
+   "lon": 103.92,
+   "start": "2026-04-04",
+   "end": "2026-04-04",
+   "pictures": 21,
+   "picks": []
+  },
+  {
+   "place": "乐山 · 四川省 · 中国",
+   "place_en": "Leshan, Sichuan, China",
+   "country": "CN",
+   "lat": 29.55,
+   "lon": 103.77,
+   "start": "2026-08-05",
+   "end": "2026-08-05",
+   "pictures": 22,
+   "picks": []
+  },
+  {
+   "place": "康定 · 四川省 · 中国",
+   "place_en": "Kangding, Sichuan, China",
+   "country": "CN",
+   "lat": 30.05,
+   "lon": 101.96,
+   "start": "2026-12-06",
+   "end": "2026-12-06",
+   "pictures": 23,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 4,
+ "pictures": 900,
+ "located": 800,
+ "cities": 4,
+ "countries": 1
+}

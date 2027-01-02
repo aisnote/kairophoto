@@ -299,7 +299,7 @@ int cmd_events(int argc, char** argv) {
 
 // the journey film: the stops of the last years; with --video, rendered by KairoFrame
 int cmd_journey(int argc, char** argv) {
-    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video", "music", "photo-seconds", "ending", "ending-style", "ending-template"},
+    Args a = parse(argc, argv, {"years", "months", "from", "to", "min", "max", "lang", "size", "seconds", "project", "video", "music", "photo-seconds", "ending", "ending-style", "ending-template", "opening", "closing", "stops"},
                    {"endings", "all", "show-home", "with-people", "no-photos", "no-brand", "no-sounds"});
     Library lib = open_library(a);
     if (a.get("music") == "list") {                    // the music that comes with kairophoto
@@ -319,7 +319,13 @@ int cmd_journey(int argc, char** argv) {
     o.max_stops = int(std::clamp<int64_t>(a.num("max", 0), 0, 60));
     o.hide_home = !a.has("show-home");
     o.no_people = !a.has("with-people");
-    Value j = journey(lib, o);
+    Value j;
+    if (a.has("stops")) {                              // from a file that `journey --json` wrote (or a made-up one), not from the catalogue
+        std::string text, err;
+        if (!platform::read_file(platform::absolute(a.get("stops")), text, err)) throw Usage("--stops FILE: " + err);
+        j = Value::parse(text);
+        if (!j["stops"].size()) throw Usage("--stops FILE: no stops in it");
+    } else j = journey(lib, o);
     std::string t;
     for (auto& s : j["stops"].items())
         t += s["start"].str() + " .. " + s["end"].str() + "  " + std::to_string(s["pictures"].integer()) + " pictures  " + s["place"].str() + "\n";
@@ -362,6 +368,11 @@ int cmd_journey(int argc, char** argv) {
     if (film.ending == "none") film.ending.clear();
     film.ending_template = a.get("ending-template", "star");
     if (!known_ending(lib, film.ending_template)) throw Usage("--ending-template: one of `kairophoto films templates`");
+    film.opening = a.get("opening", "globe"); film.closing = a.get("closing", "none");
+    if (film.opening != "globe" && film.opening != "twist" && film.opening != "none") throw Usage("--opening globe, twist or none");
+    if (film.closing != "globe" && film.closing != "none") throw Usage("--closing globe or none");
+    if (film.opening == "none") film.opening.clear();
+    if (film.closing == "none") film.closing.clear();
     if (a.has("music")) {
         film.music = journey_music_file(lib, a.get("music"));
         if (film.music.empty()) throw Usage("--music: one of `kairophoto journey --music list`, or an audio file (mp3, m4a, wav, ogg, flac)");
@@ -399,7 +410,7 @@ int cmd_journey(int argc, char** argv) {
 
 // the journey films that the web page keeps: asked of its program, which makes them
 int cmd_films(int argc, char** argv) {
-    Args a = parse(argc, argv, {"port", "text", "style", "template", "size", "at", "o", "years", "months", "from", "to", "min", "max", "lang", "music", "photo-seconds", "title"},
+    Args a = parse(argc, argv, {"port", "text", "style", "template", "size", "at", "o", "years", "months", "from", "to", "min", "max", "lang", "music", "photo-seconds", "title", "opening", "closing", "spec", "opening-spec", "closing-spec"},
                    {"none", "wait", "all", "show-home", "with-people", "no-photos", "no-sounds"});
     const std::string what = a.pos.empty() ? "list" : a.pos[0], id = a.pos.size() > 1 ? a.pos[1] : "";
     Library lib = open_library(a);
@@ -407,6 +418,11 @@ int cmd_films(int argc, char** argv) {
     auto one = [&](const Value& f) {
         return f["id"].str() + "  " + f["state"].str() + "  " + (f["title"].str().empty() ? f["years_text"].str() : f["title"].str()) + "  " + std::to_string(f["stops"].integer()) + " stops" +
                (f["ending"]["text"].str().empty() ? "" : "  \"" + f["ending"]["text"].str() + "\"") + (f["can_end"].boolean() ? "" : "  (its ending cannot be changed: make it again)") + "\n";
+    };
+    auto spec = [&](const char* k, bool closing) {       // one's own words for the opening or the closing, from a file
+        std::string text, err;
+        if (!platform::read_file(platform::absolute(a.get(k)), text, err)) throw Usage(std::string("--") + k + " FILE: " + err);
+        try { return own_bookend(Value::parse(text), closing); } catch (const std::exception& e) { throw Usage(std::string("--") + k + ": " + e.what()); }
     };
     auto known_look = [&](const std::string& t) { if (!known_ending(lib, t)) throw Usage("--template: one of `kairophoto films templates`"); };
     // until it is made (or failed), when asked
@@ -453,10 +469,11 @@ int cmd_films(int argc, char** argv) {
         b.set("all", a.has("all")); b.set("show_home", a.has("show-home")); b.set("with_people", a.has("with-people"));
         b.set("photos", !a.has("no-photos")); b.set("sounds", !a.has("no-sounds"));
         if (a.has("template")) known_look(a.get("template"));
+        b.set("opening", a.get("opening", "globe")); b.set("closing", a.get("closing", "none"));
         b.set("ending", Value::object({{"off", a.has("none")}, {"text", a.get("text")}, {"style", a.get("style", "poetic")}, {"template", a.get("template", "star")}}));
         return follow(ask_server(lib, port, "/api/films", b));
     }
-    if (what != "facts" && what != "ending" && what != "preview" && what != "remake" && what != "stop" && what != "go-on" && what != "rename") throw Usage("films: list, make, facts, ending, preview, templates, remake, stop, go-on or rename");
+    if (what != "facts" && what != "ending" && what != "opening" && what != "closing" && what != "preview" && what != "remake" && what != "stop" && what != "go-on" && what != "rename") throw Usage("films: list, make, facts, opening, ending, closing, preview, templates, remake, stop, go-on or rename");
     if (id.compare(0, 8, "journey-") != 0 || id.find_first_not_of("0123456789x-", 8) != std::string::npos) throw Usage("films " + what + " ID: an id of `kairophoto films`");
     const std::string path = "/api/films/" + id;
     if (what == "facts") {
@@ -464,6 +481,7 @@ int cmd_films(int argc, char** argv) {
         Value v = ask_server(lib, port, path + "/endings?style=" + a.get("style", "poetic"));
         v.set("lang", f["options"]["lang"].str("zh"));
         v.set("places", f["places"]);
+        v.set("bookends", ask_server(lib, port, path + "/bookends"));
         v.set("ending", f["ending"]);
         std::string t = v["facts"].dump() + "\n";
         for (auto& x : v["lines"].items()) t += x.str() + "\n";
@@ -489,6 +507,20 @@ int cmd_films(int argc, char** argv) {
         known_look(film.ending_template);
         const std::string to = platform::absolute(a.get("o", "ending.jpg"));
         if (to.size() < 4 || to.compare(to.size() - 4, 4, ".jpg") != 0) throw Usage("--o: a .jpg file");
+        if (a.has("opening") || a.has("closing") || a.has("opening-spec") || a.has("closing-spec")) {    // a moment of how it would open, or close
+            auto now = [&](const char* k) { const std::string s = f["options"][k].str(); return s == "none" ? std::string() : s; };
+            film.opening = a.get("opening", now("opening")); film.closing = a.get("closing", now("closing"));
+            film.opening_own = f["options"]["opening_own"]; film.closing_own = f["options"]["closing_own"];
+            if (a.has("opening-spec")) { film.opening = "own"; film.opening_own = spec("opening-spec", false); }
+            if (a.has("closing-spec")) { film.closing = "own"; film.closing_own = spec("closing-spec", true); }
+            const auto can = journey_openings(j, film.lang);
+            if (!film.opening.empty() && film.opening != "own" && std::find(can.begin(), can.end(), film.opening) == can.end()) throw Usage("--opening: one that suits this film (kairophoto films facts " + id + ": bookends)");
+            if (!film.closing.empty() && film.closing != "globe" && film.closing != "own") throw Usage("--closing globe");
+            const bool end = a.has("closing") || a.has("closing-spec");
+            if (!bookend_picture(lib, j, film, end, a.has("at") ? std::atof(a.get("at").c_str()) : 5.5, to, err)) throw std::runtime_error(err);
+            emit(Value::object({{"image", to}, {"of", end ? "closing" : "opening"}}), to + "\n");
+            return 0;
+        }
         if (!ending_picture(lib, j, film, a.has("at") ? std::atof(a.get("at").c_str()) : 7.0, to, err)) throw std::runtime_error(err);
         emit(Value::object({{"image", to}, {"text", film.ending}, {"template", film.ending_template}}), to + "\n");
         return 0;
@@ -503,6 +535,12 @@ int cmd_films(int argc, char** argv) {
         // another look alone: the line stays
         b.set("text", a.has("text") ? a.get("text") : a.has("style") ? "" : now["text"].str());
         b.set("style", a.get("style", "poetic")); b.set("template", look); b.set("off", a.has("none"));
+    }
+    if (what == "opening" || what == "closing") {
+        const std::string s = a.has("spec") ? "own" : a.get("style");
+        if (s == "own") b.set(what + "_own", spec("spec", what == "closing"));
+        else if (s != "none" && s != "globe" && (s != "twist" || what == "closing")) throw Usage(what == "opening" ? "films opening ID --style globe, twist or none" : "films closing ID --style globe or none");
+        b.set("action", "bookends"); b.set(what, s);
     }
     return follow(ask_server(lib, port, path, b));
 }
@@ -909,7 +947,10 @@ const Command kCommands[] = {
      "kairophoto films [--json]                       the films: id, state, title, stops, ending, can_end\n"
      "kairophoto films make [--years 5] [--all] [...]  one more, with the choices of `kairophoto journey` [--wait]\n"
      "kairophoto films facts ID [--style poetic|plain|playful|family|newyear]   what its way adds up to, its places, and lines that say it\n"
+     "kairophoto films opening ID --style globe|twist|none | --spec FILE.json [--wait]   how it begins; only that is made. twist: around the world, which turns out to be one country (only when it is so)\n"
+     "kairophoto films closing ID --style globe|none | --spec FILE.json [--wait]   the map folds back into the globe, after the ending\n"
      "kairophoto films ending ID --text TEXT [--template ID] [--wait]   another ending; only the last part is made again. --style: one chosen here; --none: numbers only\n"
+     "kairophoto films preview ID --opening STYLE | --closing globe | --opening-spec FILE | --closing-spec FILE [--at SECONDS] --o FILE.jpg   a picture of a moment of it; changes nothing\n"
      "kairophoto films preview ID [--text TEXT] [--template ID] [--size 1920x1080] [--at SECONDS] --o FILE.jpg   a picture of an ending; changes nothing\n"
      "kairophoto films templates                       how an ending can look, and the folder for one's own\n"
      "kairophoto films remake|stop|go-on ID, rename ID --title TEXT\n"
@@ -928,6 +969,7 @@ const Command kCommands[] = {
     {"journey", "the journey film: the trips of the last years on an animated map (KairoFrame renders it)",
      "kairophoto journey [--years 5 | --months 6 | --from 2021-03 --to 2026-08] [--all] [--min 10] [--max N] [--show-home] [--with-people] [--json]\n"
      "                   [--video film.mp4 | --project DIR] [--lang zh|tw|ja|en] [--size 1080x1920] [--seconds N] [--no-photos] [--no-brand]\n"
+     "                   [--opening globe|twist|none] [--closing globe|none] [--stops FILE (written by journey --json)]\n"
      "                   [--ending TEXT|none] [--ending-style poetic|plain|playful|family|newyear] [--ending-template star|letter|credits|numbers|newyear|ID]; --endings: the lines to choose from\n"
      "                   [--music ID|FILE|list] [--no-sounds] [--photo-seconds 3]\n"
      "  without --video: the stops only. --years / --months: the last N years or months up to today;\n"

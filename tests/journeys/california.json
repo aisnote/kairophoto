@@ -1,0 +1,71 @@
+{
+ "from": "2026-01-01",
+ "to": "2027-01-01",
+ "years_text": "2026.01–2027.01",
+ "stops": [
+  {
+   "place": "太浩城 · 加利福尼亚州 · 美国",
+   "place_en": "Tahoe City, California, United States",
+   "country": "US",
+   "lat": 39.17,
+   "lon": -120.14,
+   "start": "2026-01-03",
+   "end": "2026-01-03",
+   "pictures": 20,
+   "picks": []
+  },
+  {
+   "place": "圣荷西 · 加利福尼亚州 · 美国",
+   "place_en": "San Jose, California, United States",
+   "country": "US",
+   "lat": 37.33,
+   "lon": -121.89,
+   "start": "2026-03-04",
+   "end": "2026-03-04",
+   "pictures": 21,
+   "picks": []
+  },
+  {
+   "place": "旧金山 · 加利福尼亚州 · 美国",
+   "place_en": "San Francisco, California, United States",
+   "country": "US",
+   "lat": 37.77,
+   "lon": -122.42,
+   "start": "2026-06-05",
+   "end": "2026-06-05",
+   "pictures": 22,
+   "picks": []
+  },
+  {
+   "place": "圣地亚哥 · 加利福尼亚州 · 美国",
+   "place_en": "San Diego, California, United States",
+   "country": "US",
+   "lat": 32.72,
+   "lon": -117.16,
+   "start": "2026-09-06",
+   "end": "2026-09-06",
+   "pictures": 23,
+   "picks": []
+  },
+  {
+   "place": "南太浩湖 · 加利福尼亚州 · 美国",
+   "place_en": "South Lake Tahoe, California, United States",
+   "country": "US",
+   "lat": 38.94,
+   "lon": -119.98,
+   "start": "2026-12-07",
+   "end": "2026-12-07",
+   "pictures": 24,
+   "picks": []
+  }
+ ],
+ "homes": [],
+ "home_hidden": true,
+ "no_people": true,
+ "persons_checked": true,
+ "found": 5,
+ "pictures": 900,
+ "located": 800,
+ "cities": 5,
+ "countries": 1
+}
